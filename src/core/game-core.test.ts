@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGameCore, PLATFORM_SIZE, type GameCore } from './game-core';
+import { createGameCore, PLACEMENT_GAP, PLATFORM_SIZE, type GameCore } from './game-core';
 
 const STEP = 1 / 60;
 
@@ -41,6 +41,36 @@ describe('Ядро игры: Песочница', () => {
     const core = await createGameCore();
     const { position } = core.platform();
     expect(position.y + PLATFORM_SIZE.y / 2).toBeCloseTo(0, 6);
+    core.dispose();
+  });
+});
+
+describe('Ядро игры: запрет пересечений', () => {
+  it('Блок, пересекающийся с уже стоящим, поставить нельзя', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+
+    // Shifted by half an edge: the two cubes would overlap.
+    const overlapping = { position: { x: 0.05, y: 0.052, z: 0 } };
+    expect(core.canPlaceBlock('cube', overlapping)).toBe(false);
+    expect(() => core.placeBlock('cube', overlapping)).toThrow();
+    expect(core.blocks()).toHaveLength(1);
+    core.dispose();
+  });
+
+  it('на верх осевшего Блока поставить можно, если оставлен зазор', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    const lower = core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+    tickSeconds(core, 2);
+
+    // The ray hits the top face of the lower cube; the new cube's centre is half an edge + gap above it.
+    const top = core.blocks().find((b) => b.id === lower)!.position.y + 0.05;
+    const onTop = { position: { x: 0.01, y: top + 0.05 + PLACEMENT_GAP, z: 0 } };
+    expect(core.canPlaceBlock('cube', onTop)).toBe(true);
+    core.placeBlock('cube', onTop);
+    expect(core.blocks()).toHaveLength(2);
     core.dispose();
   });
 });

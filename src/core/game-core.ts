@@ -46,6 +46,8 @@ export interface GameCore {
    * The caller must leave a small gap above the surface (see `PLACEMENT_GAP`).
    */
   placeBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): BlockId;
+  /** Whether a Block of `shape` at `pose` would fit without overlapping any Block already in the world. */
+  canPlaceBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): boolean;
   phase(): Phase;
   blocks(): BlockState[];
   platform(): Pose;
@@ -86,7 +88,7 @@ export async function createGameCore(): Promise<GameCore> {
     platformBody,
   );
 
-  const blocks = new Map<BlockId, { shape: BlockShape; body: RAPIER.RigidBody }>();
+  const blocks = new Map<BlockId, { shape: BlockShape; body: RAPIER.RigidBody; collider: RAPIER.Collider }>();
   let nextId: BlockId = 1;
   let phase: Phase = 'idle';
   let accumulator = 0;
@@ -95,6 +97,23 @@ export async function createGameCore(): Promise<GameCore> {
     const t = body.translation();
     const r = body.rotation();
     return { position: { x: t.x, y: t.y, z: t.z }, rotation: { x: r.x, y: r.y, z: r.z, w: r.w } };
+  };
+
+  const IDENTITY: Quat = { x: 0, y: 0, z: 0, w: 1 };
+
+  const blockShapeOf = (shape: BlockShape) => {
+    const { x, y, z } = BLOCK_SHAPES[shape].size;
+    return new RAPIER.Cuboid(x / 2, y / 2, z / 2);
+  };
+
+  // A direct narrow-phase check against every Block: the broad phase only learns about new colliders on the next
+  // step, so `world.intersectionWithShape` would miss a Block placed in the same frame. Towers are small, so O(n) is fine.
+  const canPlaceBlock: GameCore['canPlaceBlock'] = (shape, { position, rotation = IDENTITY }) => {
+    const candidate = blockShapeOf(shape);
+    for (const { collider } of blocks.values()) {
+      if (collider.intersectsShape(candidate, position, rotation)) return false;
+    }
+    return true;
   };
 
   return {
@@ -111,8 +130,11 @@ export async function createGameCore(): Promise<GameCore> {
       phase = 'sandbox';
     },
 
-    placeBlock(shape, { position, rotation = { x: 0, y: 0, z: 0, w: 1 } }) {
+    canPlaceBlock,
+
+    placeBlock(shape, { position, rotation = IDENTITY }) {
       if (phase !== 'sandbox') throw new Error(`Cannot place a Block in phase "${phase}"`);
+      if (!canPlaceBlock(shape, { position, rotation })) throw new Error('Cannot place a Block overlapping another Block');
       const size = BLOCK_SHAPES[shape].size;
       const body = world.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic()
@@ -120,14 +142,14 @@ export async function createGameCore(): Promise<GameCore> {
           .setRotation(rotation)
           .setCcdEnabled(true),
       );
-      world.createCollider(
+      const collider = world.createCollider(
         RAPIER.ColliderDesc.cuboid(size.x / 2, size.y / 2, size.z / 2)
           .setDensity(WOOD_DENSITY)
           .setFriction(WOOD_FRICTION),
         body,
       );
       const id = nextId++;
-      blocks.set(id, { shape, body });
+      blocks.set(id, { shape, body, collider });
       return id;
     },
 
