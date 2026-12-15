@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createGameCore, PLATFORM_SIZE, type GameCore } from './game-core';
+import { createGameCore, PLATFORM_SIZE, type Difficulty, type GameCore } from './game-core';
 
 const STEP = 1 / 60;
 
@@ -41,6 +41,118 @@ describe('Ядро игры: Песочница', () => {
     const core = await createGameCore();
     const { position } = core.platform();
     expect(position.y + PLATFORM_SIZE.y / 2).toBeCloseTo(0, 6);
+    core.dispose();
+  });
+});
+
+describe('Ядро игры: Землетрясение в Песочнице', () => {
+  it('трясёт Платформу по X и Z 5 секунд, затем возвращает её на место и Песочницу', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    const start = core.platform().position;
+
+    core.startEarthquake('medium');
+    expect(core.phase()).toBe('earthquake');
+
+    let maxDx = 0;
+    let maxDz = 0;
+    let maxDy = 0;
+    for (let t = 0; t < 4.9; t += STEP) {
+      core.tick(STEP);
+      const p = core.platform().position;
+      maxDx = Math.max(maxDx, Math.abs(p.x - start.x));
+      maxDz = Math.max(maxDz, Math.abs(p.z - start.z));
+      maxDy = Math.max(maxDy, Math.abs(p.y - start.y));
+    }
+    expect(maxDx).toBeGreaterThan(0.005);
+    expect(maxDz).toBeGreaterThan(0.005);
+    expect(maxDy).toBe(0);
+    expect(core.phase()).toBe('earthquake');
+
+    tickSeconds(core, 0.2);
+    expect(core.phase()).toBe('sandbox');
+    const end = core.platform().position;
+    expect(end.x).toBeCloseTo(start.x, 6);
+    expect(end.z).toBeCloseTo(start.z, 6);
+    core.dispose();
+  });
+
+  it('одиночный куб переживает слабое Землетрясение и остаётся на Платформе', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    const id = core.placeBlock('cube', { position: { x: 0.1, y: 0.052, z: 0.1 } });
+    tickSeconds(core, 1);
+
+    core.startEarthquake('weak');
+    tickSeconds(core, 6);
+
+    const block = core.blocks().find((b) => b.id === id)!;
+    expect(block.position.y).toBeCloseTo(0.05, 2);
+    expect(Math.abs(block.position.x)).toBeLessThan(PLATFORM_SIZE.x / 2);
+    expect(Math.abs(block.position.z)).toBeLessThan(PLATFORM_SIZE.z / 2);
+    // Upright: the rotation stays close to identity.
+    expect(Math.abs(block.rotation.w)).toBeGreaterThan(0.99);
+    core.dispose();
+  });
+
+  it('Сложности заметно различаются: чем сильнее, тем дальше куб скользит по Платформе', async () => {
+    async function maxSlip(difficulty: Difficulty) {
+      const core = await createGameCore();
+      core.startSandbox();
+      const id = core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+      tickSeconds(core, 1);
+      core.startEarthquake(difficulty);
+      let slip = 0;
+      while (core.phase() === 'earthquake') {
+        core.tick(STEP);
+        const cube = core.blocks().find((b) => b.id === id)!.position;
+        const platform = core.platform().position;
+        slip = Math.max(slip, Math.hypot(cube.x - platform.x, cube.z - platform.z));
+      }
+      core.dispose();
+      return slip;
+    }
+    const weak = await maxSlip('weak');
+    const medium = await maxSlip('medium');
+    const strong = await maxSlip('strong');
+    expect(weak).toBeLessThan(0.005);
+    expect(medium).toBeGreaterThan(0.01);
+    expect(strong).toBeGreaterThan(medium * 2);
+  });
+
+  it('«Очистить Платформу» убирает все Блоки', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+    core.placeBlock('cube', { position: { x: 0.3, y: 0.052, z: 0 } });
+    tickSeconds(core, 0.5);
+
+    core.clearPlatform();
+
+    expect(core.blocks()).toEqual([]);
+    tickSeconds(core, 0.5);
+    core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+    expect(core.blocks()).toHaveLength(1);
+    core.dispose();
+  });
+
+  it('во время Землетрясения нельзя поставить Блок, очистить Платформу или начать второе Землетрясение', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+    core.startEarthquake('weak');
+    tickSeconds(core, 1);
+
+    expect(() => core.placeBlock('cube', { position: { x: 0.3, y: 0.052, z: 0 } })).toThrow();
+    expect(() => core.clearPlatform()).toThrow();
+    expect(() => core.startEarthquake('strong')).toThrow();
+    expect(core.blocks()).toHaveLength(1);
+    expect(core.phase()).toBe('earthquake');
+
+    tickSeconds(core, 4.5);
+    expect(core.phase()).toBe('sandbox');
+    core.placeBlock('cube', { position: { x: 0.3, y: 0.052, z: 0 } });
+    expect(core.blocks()).toHaveLength(2);
     core.dispose();
   });
 });
