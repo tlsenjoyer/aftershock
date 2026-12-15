@@ -319,14 +319,29 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
       }
       supports.push({ dx, dz, top, bottom });
     }
-    // A side hit aims at the support just outside that face. Keep bridges above the gap.
+    // On a side face, keep the cursor height unless the support below forces the Block higher.
     if (!surface && hit && target !== platformCollider && Math.abs(hit.normal.y) <= MIN_UP_NORMAL_Y) {
+      const face = target;
+      const { normal } = hit;
       const edge = ray.pointAt(hit.timeOfImpact);
       edge.x += hit.normal.x * PLACEMENT_GAP;
       edge.z += hit.normal.z * PLACEMENT_GAP;
       const down = new RAPIER.Ray(edge, DOWN);
       ({ hit, target } = firstHit(down));
-      if (hit && hit.normal.y > MIN_UP_NORMAL_Y) surface = down.pointAt(hit.timeOfImpact);
+      if (hit && hit.normal.y > MIN_UP_NORMAL_Y) {
+        surface = down.pointAt(hit.timeOfImpact);
+        surface.y = Math.max(surface.y, edge.y - half - PLACEMENT_GAP);
+        // Approach from outside so the block below cannot push the ghost up at a seam.
+        const { x, y, z } = BLOCK_SHAPES[shape].size;
+        const reach = Math.hypot(x, y, z);
+        const inward = { x: -normal.x, y: 0, z: -normal.z };
+        const start = { x: edge.x + normal.x * reach, y: surface.y + half + PLACEMENT_GAP, z: edge.z + normal.z * reach };
+        const cast = face.castShape(STILL, candidate, start, rotation, inward, PLACEMENT_GAP, reach, true);
+        if (cast) {
+          surface.x = start.x + inward.x * cast.time_of_impact;
+          surface.z = start.z + inward.z * cast.time_of_impact;
+        }
+      }
     }
     if (!surface) return null;
     const position = { ...surface, y: surface.y + half + PLACEMENT_GAP };

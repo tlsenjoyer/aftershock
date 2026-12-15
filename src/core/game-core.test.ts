@@ -470,3 +470,19 @@ it.each([0, 1])('цилиндр стыкуется с боковой грань�
   core.placeBlock('cylinder', pose!);
   core.dispose();
 });
+
+it('на боковой грани верхнего куба центр Призрака следует за курсором по высоте', async () => {
+  const core = await createGameCore();
+  core.startSandbox();
+  for (const y of [0.052, 0.156]) core.placeBlock('cube', { position: { x: 0, y, z: 0 } });
+  for (const y of [0.15, 0.12, 0.19]) {
+    const pose = core.placement('cube', 0, 0, {
+      origin: { x: 0.3, y: y + 0.25, z: 0.55 },
+      direction: { x: -0.6, y: -0.5, z: -1 },
+    })!;
+    expect(pose.position.y).toBeCloseTo(y, 4);
+    expect(pose.position.z).toBeCloseTo(0.102, 4);
+    expect(core.canPlaceBlock('cube', pose)).toBe(true);
+  }
+  core.dispose();
+});
