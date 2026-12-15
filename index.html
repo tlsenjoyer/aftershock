@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Афтершок</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body class="cover">
+    <canvas id="game"></canvas>
+    <header>
+      <svg width="66" height="38" viewBox="0 0 66 38" aria-hidden="true">
+        <path
+          d="M3 21H16L22 11L30 35L39 3L47 27L52 21H63"
+          fill="none"
+          stroke="#ef6747"
+          stroke-width="5"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        />
+      </svg>
+      <button id="home" hidden>В меню</button>
+      <button id="sound">Звук</button>
+    </header>
+    <main>
+      <section id="menu">
+        <h1>Афтершок</h1>
+        <p>Постройте башню за 30 секунд.<br />Сколько устоит после землетрясения?</p>
+        <button class="primary" id="play">Играть</button>
+        <button id="practice">Песочница</button>
+        <button id="scores">Рекорды</button>
+        <p role="alert" id="error"></p>
+      </section>
+      <section hidden id="levels">
+        <h2>Сложность</h2>
+        <p>Выберите силу землетрясения</p>
+        <button data-level="weak">Слабое</button><button data-level="medium">Среднее</button
+        ><button data-level="strong">Сильное</button>
+      </section>
+      <section hidden id="records">
+        <h2>Рекорды</h2>
+        <div id="list"></div>
+      </section>
+      <section hidden id="result">
+        <h2>Результат</h2>
+        <strong id="height"></strong>
+        <p id="best"></p>
+        <p id="comparison"></p>
+        <button class="primary" id="again">Ещё раз</button><button id="share">Поделиться</button
+        ><input id="url" aria-label="Ссылка на башню" readonly hidden />
+      </section>
+      <section hidden id="friend">
+        <h2>Башня друга</h2>
+        <p id="author"></p>
+        <p>При повторной тряске результат может отличаться.</p>
+        <button id="replay">Трясти</button><button class="primary" id="challenge">Побить</button>
+      </section>
+    </main>
+    <div id="hud" hidden>
+      <div id="sandbox" hidden>
+        <select aria-label="Сложность" id="difficulty">
+          <option value="weak">Слабое</option>
+          <option value="medium" selected>Среднее</option>
+          <option value="strong">Сильное</option>
+        </select>
+        <button class="primary" id="quake">Землетрясение</button>
+        <button id="clear">Очистить платформу</button>
+      </div>
+      <div id="round" hidden><span id="time"></span><button class="primary" id="early">Трясти!</button></div>
+      <footer id="tools">
+        <div id="shapes">
+          <button data-shape="cube" aria-pressed="true">Куб</button><button data-shape="beam">Брус</button
+          ><button data-shape="slab">Плита</button><button data-shape="cylinder">Цилиндр</button
+          ><button data-shape="prism">Призма</button>
+        </div>
+        <div class="hint">
+          ЛКМ · поставить　 Q / E · вращать　 Shift + Q / E · медленнее　 R · на бок　 Ctrl + Z · отменить　 Shift + ЛКМ
+          · удалить<br />ПКМ · вращать камеру　 Колесо · приблизить
+        </div>
+      </footer>
+    </div>
+    <div id="mobile">Откройте на компьютере</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

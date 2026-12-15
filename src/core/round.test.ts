@@ -1,0 +1,99 @@
+import { expect, it } from 'vitest';
+import { createGameCore, blockRotation } from './game-core';
+import { encodeTower, decodeTower } from './tower';
+
+const position = { x: 0, y: 0.052, z: 0 };
+
+it('locks editing at 30 seconds and scores after five seconds plus two', async () => {
+  const game = await createGameCore();
+  game.startRound('weak');
+  expect(game.roundRemaining()).toBe(37);
+  game.placeBlock('cube', { position });
+  game.undoLastBlock();
+  game.removeBlock(game.placeBlock('cube', { position }));
+  expect(game.blocks()).toHaveLength(0);
+  const id = game.placeBlock('cube', { position });
+  game.tick(30);
+  expect(game.phase()).toBe('earthquake');
+  expect(game.phaseRemaining()).toBe(5);
+  expect(() => game.undoLastBlock()).toThrow();
+  game.tick(5);
+  expect(game.phase()).toBe('measuring');
+  expect(() => game.removeBlock(id)).toThrow();
+  game.tick(2);
+  expect(game.phase()).toBe('result');
+  expect(game.result()).toBe(10);
+  expect(() => game.placeBlock('cube', { position })).toThrow();
+  game.dispose();
+});
+
+it('shares the pre-quake tower and compares a challenge on the same difficulty', async () => {
+  const game = await createGameCore();
+  game.startRound('weak');
+  game.placeBlock('beam', { position: { ...position, y: 0.152 }, rotation: blockRotation(0, true) });
+  game.tick(1);
+  game.shake();
+  expect(game.roundRemaining()).toBe(7);
+  game.tick(7);
+  const tower = decodeTower(encodeTower(game.tower()));
+  expect(tower.score).toBe(30);
+  expect(tower.blocks[0].position.y).toBeCloseTo(0.15);
+  game.loadTower(tower);
+  expect(game.blocks()[0].shape).toBe('beam');
+  expect(game.blocks()[0].rotation.z).toBeCloseTo(Math.SQRT1_2);
+  game.shake();
+  game.tick(5);
+  expect(game.phase()).toBe('view');
+  game.startRound('strong');
+  game.startChallenge(tower);
+  expect(game.difficulty()).toBe('weak');
+  game.placeBlock('cube', { position: { ...position, x: 2 } });
+  game.shake();
+  game.tick(7);
+  expect(game.result()).toBe(0);
+  expect(game.opponent()).toBe(30);
+  game.dispose();
+});
+
+it('persists only improvements per difficulty and remembers mute', async () => {
+  const storage = new Map<string, string>();
+  const game = await createGameCore(storage);
+  game.setMuted(true);
+  for (const difficulty of ['weak', 'weak', 'medium'] as const) {
+    game.startRound(difficulty);
+    if (difficulty === 'weak' && !game.record('weak')) game.placeBlock('cube', { position });
+    game.tick(37);
+    expect(game.newRecord()).toBe(difficulty === 'weak' && game.result() === 10);
+  }
+  game.dispose();
+  const next = await createGameCore(storage);
+  expect(next.record('weak')).toBe(10);
+  expect(next.record('medium')).toBe(0);
+  expect(next.muted()).toBe(true);
+  next.dispose();
+});
+
+it('rejects broken, unsupported and malformed links', () => {
+  expect(() => decodeTower('!')).toThrow(/Ссылка/);
+  const valid = encodeTower({ difficulty: 'weak', score: 10, blocks: [] });
+  expect(decodeTower(valid).score).toBe(10);
+  for (const data of ['[2,0,10,[]]', '[1,0,10,[[0]]]', '[1,0,10,[[0,0,0,0,0,0,0,0]]]']) {
+    expect(() => decodeTower(btoa(data).replace(/=+$/, ''))).toThrow(/Ссылка/);
+  }
+});
+
+it('reports stronger impacts from a greater height', async () => {
+  const game = await createGameCore();
+  function drop(y: number) {
+    game.startSandbox();
+    game.placeBlock('cube', { position: { ...position, y } });
+    game.tick(1);
+    return Math.max(0, ...game.takeImpacts());
+  }
+  const low = drop(0.1);
+  expect(low).toBeGreaterThan(0);
+  expect(drop(1)).toBeGreaterThan(low);
+  game.tick(1);
+  expect(game.takeImpacts()).toEqual([]);
+  game.dispose();
+});

@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-15T17:12:28.878Z",
+        "reason": "Codex review: #f6efe6 matches the Three.js scene background at the offset canvas edges and supports the warm pastel toy style in spec #1."
+      }
+    ]
+  }
+}
