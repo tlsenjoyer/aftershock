@@ -5,9 +5,12 @@
  */
 import RAPIER from '@dimforge/rapier3d-compat';
 import { BLOCK_SHAPES, PLATFORM_SIZE, type BlockShape } from './shapes';
+import { EARTHQUAKE_DURATION, earthquakeOffset, type Difficulty } from './earthquake';
 
 export type { BlockShape } from './shapes';
 export { BLOCK_SHAPES, PLATFORM_SIZE } from './shapes';
+export type { Difficulty } from './earthquake';
+export { DIFFICULTIES, EARTHQUAKE_DURATION } from './earthquake';
 
 export interface Vec3 {
   x: number;
@@ -34,13 +37,15 @@ export interface BlockState extends Pose {
   shape: BlockShape;
 }
 
-/** `idle`: before any mode has started. Round phases come in later tickets. */
-export type Phase = 'idle' | 'sandbox';
+/** `idle`: before any mode has started. `earthquake`: the Platform is shaking. Round phases come in later tickets. */
+export type Phase = 'idle' | 'sandbox' | 'earthquake';
 
 export interface GameCore {
   /** Advances game time by `dt` seconds. Physics runs as many fixed steps as that time allows. */
   tick(dt: number): void;
   startSandbox(): void;
+  /** Starts a 5 s Earthquake from the Sandbox. When it ends, the phase returns to `sandbox`. */
+  startEarthquake(difficulty: Difficulty): void;
   /**
    * Places a Block as a dynamic body. `position` is the Block's centre and `rotation` defaults to identity.
    * The caller must leave a small gap above the surface (see `PLACEMENT_GAP`).
@@ -48,10 +53,15 @@ export interface GameCore {
   placeBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): BlockId;
   /** Whether a Block of `shape` at `pose` would fit without overlapping any Block already in the world. */
   canPlaceBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): boolean;
-  /** Removes the most recently placed Block that is still in the world. Returns its id, or `undefined` if there are none. */
+  /**
+   * Removes the most recently placed Block that is still in the world. Returns its id, or `undefined` if there are none.
+   * Throws during an Earthquake.
+   */
   undoLastBlock(): BlockId | undefined;
-  /** Removes a Block by id. Blocks it was holding up fall. Returns `false` if there is no such Block. */
+  /** Removes a Block by id. Blocks it was holding up fall. Returns `false` if there is no such Block. Throws during an Earthquake. */
   removeBlock(id: BlockId): boolean;
+  /** Removes every Block. Only available in the Sandbox outside an Earthquake. */
+  clearPlatform(): void;
   phase(): Phase;
   blocks(): BlockState[];
   platform(): Pose;
@@ -98,6 +108,25 @@ export async function createGameCore(): Promise<GameCore> {
   let nextId: BlockId = 1;
   let phase: Phase = 'idle';
   let accumulator = 0;
+  let quake: { difficulty: Difficulty; steps: number } | null = null;
+  const platformRest = platformBody.translation();
+
+  const stepPhysics = () => {
+    if (quake) {
+      quake.steps++;
+      const offset = earthquakeOffset(quake.difficulty, quake.steps * FIXED_STEP);
+      platformBody.setNextKinematicTranslation({
+        x: platformRest.x + offset.x,
+        y: platformRest.y,
+        z: platformRest.z + offset.z,
+      });
+    }
+    world.step();
+    if (quake && quake.steps * FIXED_STEP >= EARTHQUAKE_DURATION) {
+      quake = null;
+      phase = 'sandbox';
+    }
+  };
 
   const poseOf = (body: RAPIER.RigidBody): Pose => {
     const t = body.translation();
@@ -122,7 +151,8 @@ export async function createGameCore(): Promise<GameCore> {
     return true;
   };
 
-  const removeBlock = (id: BlockId): boolean => {
+  // Internal: also used for fallen-Block cleanup, which must keep working during an Earthquake.
+  const deleteBlock = (id: BlockId): boolean => {
     const block = blocks.get(id);
     if (!block) return false;
     world.removeRigidBody(block.body);
@@ -135,16 +165,22 @@ export async function createGameCore(): Promise<GameCore> {
       if (!(dt > 0)) return;
       accumulator += dt;
       while (accumulator >= FIXED_STEP) {
-        world.step();
+        stepPhysics();
         accumulator -= FIXED_STEP;
       }
       for (const [id, { body }] of blocks) {
-        if (body.translation().y < FALL_LIMIT_Y) removeBlock(id);
+        if (body.translation().y < FALL_LIMIT_Y) deleteBlock(id);
       }
     },
 
     startSandbox() {
       phase = 'sandbox';
+    },
+
+    startEarthquake(difficulty) {
+      if (phase !== 'sandbox') throw new Error(`Cannot start an Earthquake in phase "${phase}"`);
+      quake = { difficulty, steps: 0 };
+      phase = 'earthquake';
     },
 
     canPlaceBlock,
@@ -171,13 +207,23 @@ export async function createGameCore(): Promise<GameCore> {
     },
 
     undoLastBlock() {
+      if (phase === 'earthquake') throw new Error('Cannot undo a Block during an Earthquake');
       // Map iteration follows insertion order, so the last key is the most recently placed Block.
       const last = [...blocks.keys()].at(-1);
-      if (last !== undefined) removeBlock(last);
+      if (last !== undefined) deleteBlock(last);
       return last;
     },
 
-    removeBlock,
+    removeBlock(id) {
+      if (phase === 'earthquake') throw new Error('Cannot remove a Block during an Earthquake');
+      return deleteBlock(id);
+    },
+
+    clearPlatform() {
+      if (phase !== 'sandbox') throw new Error(`Cannot clear the Platform in phase "${phase}"`);
+      for (const { body } of blocks.values()) world.removeRigidBody(body);
+      blocks.clear();
+    },
 
     phase: () => phase,
 

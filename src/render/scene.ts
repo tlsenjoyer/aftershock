@@ -107,8 +107,23 @@ export class GameScene {
     if (mesh) (mesh.material as THREE.MeshStandardMaterial).emissive.setHex(emissive);
   }
 
-  render() {
-    this.renderer.render(this.scene, this.camera);
+  /**
+   * Draws a frame. `shake` is a camera jitter amplitude in metres (0 for none). The jitter is applied
+   * only for this frame and then undone, so it never fights whatever else moves the camera.
+   */
+  render(shake = 0) {
+    if (shake > 0) {
+      const offset = new THREE.Vector3(
+        (Math.random() * 2 - 1) * shake,
+        (Math.random() * 2 - 1) * shake * 0.5,
+        (Math.random() * 2 - 1) * shake,
+      );
+      this.camera.position.add(offset);
+      this.renderer.render(this.scene, this.camera);
+      this.camera.position.sub(offset);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   /** Meshes a new Block can stand on: the Platform and every Block. */

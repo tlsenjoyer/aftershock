@@ -1,5 +1,13 @@
 import * as THREE from 'three';
-import { BLOCK_SHAPES, createGameCore, PLACEMENT_GAP, type BlockShape, type Pose } from './core/game-core';
+import {
+  BLOCK_SHAPES,
+  createGameCore,
+  DIFFICULTIES,
+  PLACEMENT_GAP,
+  type BlockShape,
+  type Difficulty,
+  type Pose,
+} from './core/game-core';
 import { CameraController } from './render/camera';
 import { Ghost } from './render/ghost';
 import { startLoop } from './render/loop';
@@ -67,7 +75,8 @@ function blockUnderCursor() {
 // Left click places a Block where the Ghost is (the right button belongs to the camera), unless the Core says it would overlap another Block.
 // Shift + left click removes the Block under the cursor instead.
 canvas.addEventListener('pointerdown', (event) => {
-  if (event.button !== 0) return;
+  // Nothing is placed or removed while the Earthquake runs.
+  if (event.button !== 0 || core.phase() !== 'sandbox') return;
   setPointer(event);
   if (event.shiftKey) {
     const id = blockUnderCursor();
@@ -83,7 +92,7 @@ window.addEventListener('keydown', (event) => {
   // event.code, so Ctrl+Z also works on a Russian keyboard layout.
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey) {
     event.preventDefault();
-    core.undoLastBlock();
+    if (core.phase() === 'sandbox') core.undoLastBlock();
   }
 });
 window.addEventListener('keyup', (event) => {
@@ -93,16 +102,34 @@ window.addEventListener('blur', () => {
   shiftHeld = false;
 });
 
+// Sandbox panel: pick a Difficulty, start an Earthquake, clear the Platform.
+const difficultySelect = document.querySelector<HTMLSelectElement>('#difficulty')!;
+const startButton = document.querySelector<HTMLButtonElement>('#start-earthquake')!;
+const clearButton = document.querySelector<HTMLButtonElement>('#clear-platform')!;
+let quakeDifficulty: Difficulty = 'medium';
+startButton.addEventListener('click', () => {
+  quakeDifficulty = difficultySelect.value as Difficulty;
+  core.startEarthquake(quakeDifficulty);
+});
+clearButton.addEventListener('click', () => core.clearPlatform());
+
+/** Camera jitter as a fraction of the Difficulty's Platform amplitude: noticeable but slight. */
+const CAMERA_SHAKE_SCALE = 0.25;
+
 startLoop((dt) => {
   core.tick(dt);
+  const quaking = core.phase() === 'earthquake';
+  startButton.disabled = clearButton.disabled = difficultySelect.disabled = quaking;
   view.sync(core);
   cameraControls.update(dt, core);
   // Picking below raycasts from this frame's camera pose, which three.js would otherwise only apply at render.
   view.camera.updateMatrixWorld();
   // Re-picked every frame, so the Ghost and the highlight follow the camera and Blocks that move under a still cursor.
-  const pose = shiftHeld ? null : placementUnderCursor();
+  // No Ghost or remove highlight while quaking: Blocks can't be placed or removed then.
+  const pose = quaking || shiftHeld ? null : placementUnderCursor();
   if (pose) ghost.show(pose, core.canPlaceBlock(shape, pose));
   else ghost.hide();
-  view.setRemoveHighlight(shiftHeld ? blockUnderCursor() : undefined);
-  view.render();
+  view.setRemoveHighlight(!quaking && shiftHeld ? blockUnderCursor() : undefined);
+  // The shake is applied inside render() and undone right after, on top of the orbit controller's pose.
+  view.render(quaking ? DIFFICULTIES[quakeDifficulty].amplitude * CAMERA_SHAKE_SCALE : 0);
 });
