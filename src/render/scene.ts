@@ -103,6 +103,11 @@ export class GameScene {
     }
   }
 
+  /** Meshes a new Block can stand on: the Platform and every Block. */
+  placementSurfaces(): THREE.Object3D[] {
+    return [this.platformMesh, ...this.blockMeshes.values()];
+  }
+
   private createBlockMesh(shape: BlockShape, id: BlockId): THREE.Mesh {
     let geometry = this.geometries.get(shape);
     if (!geometry) {
