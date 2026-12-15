@@ -30,7 +30,8 @@ it('locks editing at 30 seconds and scores after five seconds plus two', async (
 it('shares the pre-quake tower and compares a challenge on the same difficulty', async () => {
   const game = await createGameCore();
   game.startRound('weak');
-  game.placeBlock('beam', { position: { ...position, y: 0.152 }, rotation: blockRotation(0, true) });
+  game.removeBlock(game.placeBlock('cube', { position }));
+  game.placeBlock('beam', { position: { ...position, y: 0.152 }, rotation: blockRotation(0, 1) });
   game.tick(1);
   game.shake();
   expect(game.roundRemaining()).toBe(7);
@@ -39,7 +40,7 @@ it('shares the pre-quake tower and compares a challenge on the same difficulty',
   expect(tower.score).toBe(30);
   expect(tower.blocks[0].position.y).toBeCloseTo(0.15);
   game.loadTower(tower);
-  expect(game.blocks()[0].shape).toBe('beam');
+  expect(game.blocks()[0]).toMatchObject({ shape: 'beam', colorIndex: 1 });
   expect(game.blocks()[0].rotation.z).toBeCloseTo(Math.SQRT1_2);
   game.shake();
   game.tick(5);
@@ -55,10 +56,9 @@ it('shares the pre-quake tower and compares a challenge on the same difficulty',
   game.dispose();
 });
 
-it('persists only improvements per difficulty and remembers mute', async () => {
+it('persists only improvements per difficulty', async () => {
   const storage = new Map<string, string>();
   const game = await createGameCore(storage);
-  game.setMuted(true);
   for (const difficulty of ['weak', 'weak', 'medium'] as const) {
     game.startRound(difficulty);
     if (difficulty === 'weak' && !game.record('weak')) game.placeBlock('cube', { position });
@@ -69,7 +69,6 @@ it('persists only improvements per difficulty and remembers mute', async () => {
   const next = await createGameCore(storage);
   expect(next.record('weak')).toBe(10);
   expect(next.record('medium')).toBe(0);
-  expect(next.muted()).toBe(true);
   next.dispose();
 });
 
@@ -77,7 +76,7 @@ it('rejects broken, unsupported and malformed links', () => {
   expect(() => decodeTower('!')).toThrow(/Ссылка/);
   const valid = encodeTower({ difficulty: 'weak', score: 10, blocks: [] });
   expect(decodeTower(valid).score).toBe(10);
-  for (const data of ['[2,0,10,[]]', '[1,0,10,[[0]]]', '[1,0,10,[[0,0,0,0,0,0,0,0]]]']) {
+  for (const data of ['[3,0,10,[]]', '[2,0,10,[[0,0,0,0,0,0,0,10000,-1]]]', '[1,0,10,[[0]]]', '[1,0,10,[[0,0,0,0,0,0,0,0]]]']) {
     expect(() => decodeTower(btoa(data).replace(/=+$/, ''))).toThrow(/Ссылка/);
   }
 });

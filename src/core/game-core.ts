@@ -5,7 +5,7 @@
  */
 import type { Tower } from './tower';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BLOCK_SHAPES, PLATFORM_SIZE, prismVertices, type BlockShape } from './shapes';
+import { blockHalfHeight, blockRotation, BLOCK_SHAPES, PLATFORM_SIZE, prismVertices, type BlockShape } from './shapes';
 import { EARTHQUAKE_DURATION, earthquakeOffset, type Difficulty } from './earthquake';
 
 export type { BlockShape } from './shapes';
@@ -42,6 +42,7 @@ export type BlockId = number;
 
 export interface BlockState extends Pose {
   id: BlockId;
+  colorIndex: number;
   shape: BlockShape;
 }
 
@@ -68,8 +69,6 @@ export interface GameCore {
   roundRemaining(): number;
   editable(): boolean;
   height(): number;
-  muted(): boolean;
-  setMuted(value: boolean): void;
   takeImpacts(): number[];
   /** Advances game time by `dt` seconds. Physics runs as many fixed steps as that time allows. */
   tick(dt: number): void;
@@ -81,6 +80,7 @@ export interface GameCore {
    * The caller must leave a small gap above the surface (see `PLACEMENT_GAP`).
    */
   placeBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): BlockId;
+  placement(shape: BlockShape, yaw: number, turns: number, ray: { origin: Vec3; direction: Vec3 }): Pose | null;
   /** Whether a Block of `shape` at `pose` would fit without overlapping any Block already in the world. */
   canPlaceBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): boolean;
   /**
@@ -106,6 +106,11 @@ export const PLACEMENT_GAP = 0.002;
 /** Wood: shared by every Block. */
 const WOOD_DENSITY = 600; // kg/m^3
 const WOOD_FRICTION = 0.6;
+const MIN_UP_NORMAL_Y = 0.3; // Includes prism slopes.
+const SUPPORT_TOLERANCE = 0.01;
+const MAX_DOCK_DEPTH = 0.045;
+const STILL = { x: 0, y: 0, z: 0 };
+const DOWN = { x: 0, y: -1, z: 0 };
 const GRAVITY = { x: 0, y: -9.81, z: 0 };
 /** A Block whose centre drops below this height has fallen off the Platform and is removed from the world. */
 export const FALL_LIMIT_Y = -1;
@@ -127,14 +132,15 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
   const platformBody = world.createRigidBody(
     RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -PLATFORM_SIZE.y / 2, 0),
   );
-  world.createCollider(
+  const platformCollider = world.createCollider(
     RAPIER.ColliderDesc.cuboid(PLATFORM_SIZE.x / 2, PLATFORM_SIZE.y / 2, PLATFORM_SIZE.z / 2).setFriction(
       WOOD_FRICTION,
     ),
     platformBody,
   );
 
-  const blocks = new Map<BlockId, { shape: BlockShape; body: RAPIER.RigidBody; collider: RAPIER.Collider }>();
+  const blocks = new Map<BlockId, { shape: BlockShape; colorIndex: number; body: RAPIER.RigidBody; collider: RAPIER.Collider }>();
+  let nextColor = 0;
   let nextId: BlockId = 1;
   let phase: Phase = 'idle';
   let accumulator = 0;
@@ -154,7 +160,6 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     const value = Number(storage.get(key + difficulty));
     return Number.isSafeInteger(value) && value > 0 ? value : 0;
   };
-  let muted = storage.get(key + 'muted') === 'true';
   const editable = () => phase === 'building' || phase === 'sandbox';
   const remaining = () =>
     phase === 'building' || phase === 'earthquake' || phase === 'measuring' ? durations[phase] - steps * FIXED_STEP : 0;
@@ -164,6 +169,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     platformBody.setTranslation(platformRest, true);
     platformBody.setNextKinematicTranslation(platformRest);
     platformBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+    nextColor = 0;
     mode = next;
     phase = next === 'round' ? 'building' : next;
     steps = accumulator = score = 0;
@@ -180,26 +186,28 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     steps = 0;
   }
 
+  function blockTop(body: RAPIER.RigidBody, shape: BlockShape) {
+    const { x, y, z, w } = body.rotation();
+    // World Y components of the three local axes.
+    const a = 2 * (x * y + w * z),
+      b = 1 - 2 * (x * x + z * z),
+      c = 2 * (y * z - w * x);
+    const { kind, size } = BLOCK_SHAPES[shape];
+    const dx = Math.abs(a) * size.x,
+      dy = b * size.y,
+      dz = Math.abs(c) * size.z;
+    const extent =
+      kind === 'cylinder'
+        ? Math.abs(dy) + size.x * Math.hypot(a, c)
+        : kind === 'prism'
+          ? dx + Math.max(dy, dz - dy)
+          : dx + Math.abs(dy) + dz;
+    return body.translation().y + extent / 2;
+  }
+
   function height() {
     let top = 0;
-    for (const { body, shape } of blocks.values()) {
-      const { x, y, z, w } = body.rotation();
-      // World Y components of the three local axes.
-      const a = 2 * (x * y + w * z),
-        b = 1 - 2 * (x * x + z * z),
-        c = 2 * (y * z - w * x);
-      const { kind, size } = BLOCK_SHAPES[shape];
-      const dx = Math.abs(a) * size.x,
-        dy = b * size.y,
-        dz = Math.abs(c) * size.z;
-      const extent =
-        kind === 'cylinder'
-          ? Math.abs(dy) + size.x * Math.hypot(a, c)
-          : kind === 'prism'
-            ? dx + Math.max(dy, dz - dy)
-            : dx + Math.abs(dy) + dz;
-      top = Math.max(top, body.translation().y + extent / 2);
-    }
+    for (const { body, shape } of blocks.values()) top = Math.max(top, blockTop(body, shape));
     return top;
   }
 
@@ -263,6 +271,75 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     return true;
   };
 
+  const placement: GameCore['placement'] = (shape, yaw, turns, { origin, direction }) => {
+    turns = ((turns % 4) + 4) % 4;
+    const ray = new RAPIER.Ray(origin, direction);
+    let target = platformCollider;
+    let hit = platformCollider.castRayAndGetNormal(ray, Infinity, true);
+    for (const { collider } of blocks.values()) {
+      const nearer = collider.castRayAndGetNormal(ray, hit?.timeOfImpact ?? Infinity, true);
+      if (nearer) {
+        target = collider;
+        hit = nearer;
+      }
+    }
+    const candidate = blockShapeOf(shape);
+    const rotation = blockRotation(yaw, turns);
+    const half = blockHalfHeight(shape, turns);
+    let surface = hit && hit.normal.y > MIN_UP_NORMAL_Y ? ray.pointAt(hit.timeOfImpact) : null;
+
+    // Project the cursor onto the tops of opposing supports, even when the ray goes through the gap.
+    const supports: { dx: number; dz: number; top: number; bottom: number }[] = [];
+    let supportHeight = surface?.y ?? 0;
+    for (const { collider, body, shape: supportShape } of blocks.values()) {
+      const top = blockTop(body, supportShape);
+      if (direction.y >= 0 || top >= origin.y || top <= supportHeight + PLACEMENT_GAP) continue;
+      const point = ray.pointAt((top - origin.y) / direction.y);
+      // An inverted prism can descend between the ridges all the way to their base.
+      const trough = shape === 'prism' && turns === 2 && supportShape === 'prism';
+      const depth = SUPPORT_TOLERANCE + (trough ? 2 * half : 0);
+      const start = { ...point, y: top + half + PLACEMENT_GAP };
+      const cast = collider.castShape(STILL, candidate, start, rotation, DOWN, 0, depth + PLACEMENT_GAP, true);
+      if (!cast) continue;
+      const bottom = top + PLACEMENT_GAP - cast.time_of_impact;
+      const nearest = collider.projectPoint(point, true);
+      if (!nearest) continue;
+      const dx = nearest.point.x - point.x;
+      const dz = nearest.point.z - point.z;
+      const opposite = supports.find((s) => Math.abs(top - s.top) < SUPPORT_TOLERANCE && dx * s.dx + dz * s.dz < 0);
+      if (opposite) {
+        supportHeight = top;
+        surface = { ...point, y: Math.max(0, bottom, opposite.bottom) };
+      }
+      supports.push({ dx, dz, top, bottom });
+    }
+    if (!surface) return null;
+    const position = { ...surface, y: surface.y + half + PLACEMENT_GAP };
+    for (const { collider, body, shape: other } of blocks.values()) {
+      let contact = collider.contactShape(candidate, position, rotation, PLACEMENT_GAP);
+      if (!contact) continue;
+      if (contact.normal1.y > MIN_UP_NORMAL_Y) {
+        if (collider === target || blockTop(body, other) <= surface.y + SUPPORT_TOLERANCE) {
+          position.y += (PLACEMENT_GAP - contact.distance) / contact.normal1.y;
+          continue;
+        }
+        // A taller neighbour may be easier to clear vertically. Measure its side at mid-height instead.
+        if (contact.distance > 0) continue;
+        contact = collider.contactShape(candidate, { ...position, y: body.translation().y }, rotation, 0);
+        if (!contact) continue;
+      }
+      const { normal1: n, distance } = contact;
+      // Project sloping contacts onto the horizontal plane so adjacent prisms stay on the same level.
+      const horizontal = Math.hypot(n.x, n.z);
+      if (horizontal > 0.8 && distance <= 0 && -distance <= MAX_DOCK_DEPTH * horizontal) {
+        const shift = (PLACEMENT_GAP - distance) / (horizontal * horizontal);
+        position.x += n.x * shift;
+        position.z += n.z * shift;
+      }
+    }
+    return { position, rotation };
+  };
+
   // Internal: also used for fallen-Block cleanup, which must keep working during an Earthquake.
   const deleteBlock = (id: BlockId): boolean => {
     const block = blocks.get(id);
@@ -272,7 +349,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     return true;
   };
 
-  function addBlock(shape: BlockShape, { position, rotation }: Pose) {
+  function addBlock(shape: BlockShape, { position, rotation }: Pose, colorIndex: number) {
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(position.x, position.y, position.z)
@@ -287,10 +364,10 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
       body,
     );
     const id = nextId++;
-    blocks.set(id, { shape, body, collider });
+    blocks.set(id, { shape, colorIndex, body, collider });
     return id;
   }
-  const states = () => [...blocks].map(([id, { shape, body }]) => ({ id, shape, ...poseOf(body) }));
+  const states = () => [...blocks].map(([id, { shape, colorIndex, body }]) => ({ id, shape, colorIndex, ...poseOf(body) }));
 
   return {
     tick(dt) {
@@ -317,7 +394,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     loadTower(tower) {
       reset('view');
       level = tower.difficulty;
-      for (const block of tower.blocks) addBlock(block.shape, block);
+      for (const block of tower.blocks) addBlock(block.shape, block, block.colorIndex);
     },
     shake,
     startEarthquake(difficulty) {
@@ -340,20 +417,16 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     result: () => score,
     newRecord: () => best,
     tower: () => ({ blocks: snapshot, difficulty: level, score }),
-    muted: () => muted,
-    setMuted(value) {
-      muted = value;
-      storage.set(key + 'muted', String(value));
-    },
     takeImpacts() {
       const batch = impacts;
       impacts = [];
       return batch;
     },
+    placement,
     canPlaceBlock,
     placeBlock(shape, { position, rotation = IDENTITY }) {
       if (!editable() || !canPlaceBlock(shape, { position, rotation })) throw new Error('Cannot place Block');
-      return addBlock(shape, { position, rotation });
+      return addBlock(shape, { position, rotation }, nextColor++);
     },
     undoLastBlock() {
       if (!editable()) throw new Error('Cannot undo');

@@ -33,11 +33,10 @@ export function gameAudio(core: GameCore) {
     const changed = previous !== marker;
     previous = marker;
     if (!ctx) return;
-    if (rumble && (core.muted() || phase !== 'earthquake')) {
+    if (rumble && phase !== 'earthquake') {
       rumble.stop();
       rumble = undefined;
     }
-    if (core.muted()) return;
     if (phase === 'earthquake' && !rumble) {
       rumble = ctx.createOscillator();
       rumble.type = 'triangle';

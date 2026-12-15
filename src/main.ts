@@ -1,10 +1,8 @@
 import * as THREE from 'three';
 import {
   blockRotation,
-  blockHalfHeight,
   createGameCore,
   DIFFICULTIES,
-  PLACEMENT_GAP,
   type BlockShape,
   type Difficulty,
   type Pose,
@@ -44,15 +42,11 @@ const cameraControls = new CameraController(view.camera, canvas);
 
 const keys = new Set<string>();
 let yaw = 0,
-  side = false;
+  turns = 0;
 let shape: BlockShape = 'cube';
 const ghost = new Ghost(view.scene, view.geometryFor(shape));
 
-/** A hit face counts as a surface to stand on only if it faces up; side faces of Blocks are not. */
-const MIN_UP_NORMAL_Y = 0.7;
-
 const raycaster = new THREE.Raycaster();
-const normal = new THREE.Vector3();
 let pointer: THREE.Vector2 | null = null;
 /** While Shift is held, the cursor picks a Block to remove (tinted red) instead of placing one. */
 let shiftHeld = false;
@@ -73,22 +67,10 @@ canvas.addEventListener('pointerleave', () => {
   pointer = null;
 });
 
-/**
- * Where a Block would go under the cursor: on the Platform or on top of a Block, with a small gap above the surface.
- * Returns null when the cursor is not over an upward-facing surface.
- */
 function placementUnderCursor(): Pose | null {
   if (!pointer) return null;
   raycaster.setFromCamera(pointer, view.camera);
-  const hit = raycaster.intersectObjects(view.placementSurfaces(), false)[0];
-  if (!hit?.face) return null;
-  normal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
-  if (normal.y < MIN_UP_NORMAL_Y) return null;
-  const halfHeight = blockHalfHeight(shape, side);
-  return {
-    position: { x: hit.point.x, y: hit.point.y + halfHeight + PLACEMENT_GAP, z: hit.point.z },
-    rotation: blockRotation(yaw, side),
-  };
+  return core.placement(shape, yaw, turns, raycaster.ray);
 }
 
 /** The Block under the cursor, if any. */
@@ -115,8 +97,11 @@ canvas.addEventListener('pointerdown', (event) => {
 
 window.addEventListener('keydown', (event) => {
   if (!core.editable()) return;
+  if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.code.startsWith('Digit')) {
+    shapes[Number(event.code.slice(5)) - 1]?.click();
+  }
   keys.add(event.code);
-  if (event.code === 'KeyR' && !event.repeat) side = !side;
+  if (event.code === 'KeyR' && !event.repeat) turns = (turns + 1) % (shape === 'prism' ? 4 : 2);
   if (event.key === 'Shift') shiftHeld = true;
   // event.code, so Ctrl+Z also works on a Russian keyboard layout.
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey) {
@@ -145,7 +130,7 @@ function screen(id: string) {
   keys.clear();
   shiftHeld = false;
   yaw = 0;
-  side = false;
+  turns = 0;
 }
 function menu() {
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
@@ -153,10 +138,10 @@ function menu() {
   screen('menu');
   // A static example built from the same shapes as a player's tower.
   const blocks: Tower['blocks'] = [];
-  function add(shape: BlockShape, x: number, y: number, side = false) {
-    blocks.push({ shape, position: { x, y, z: 0 }, rotation: blockRotation(0, side) });
+  function add(shape: BlockShape, x: number, y: number, turns = 0) {
+    blocks.push({ shape, colorIndex: blocks.length, position: { x, y, z: 0 }, rotation: blockRotation(0, turns) });
   }
-  for (const x of [-0.1, 0.1]) add('beam', x, 0.15, true);
+  for (const x of [-0.1, 0.1]) add('beam', x, 0.15, 1);
   add('beam', 0, 0.35);
   for (const x of [-0.085, 0.085]) add('cylinder', x, 0.45);
   add('slab', 0, 0.52);
@@ -176,15 +161,6 @@ el('scores').onclick = () => {
     }),
   );
 };
-function soundLabel() {
-  el('sound').textContent = core.muted() ? 'Звук выкл.' : 'Звук вкл.';
-  el('sound').setAttribute('aria-pressed', String(!core.muted()));
-}
-soundLabel();
-el('sound').onclick = () => {
-  core.setMuted(!core.muted());
-  soundLabel();
-};
 function play(level?: Difficulty, friend?: Tower) {
   screen('hud');
   el('round').hidden = !level;
@@ -198,14 +174,17 @@ document
   .querySelectorAll<HTMLButtonElement>('[data-level]')
   .forEach((button) => (button.onclick = () => play(button.dataset.level as Difficulty)));
 const shapes = document.querySelectorAll<HTMLButtonElement>('[data-shape]');
-shapes.forEach(
-  (button) =>
-    (button.onclick = () => {
-      shape = button.dataset.shape as BlockShape;
-      ghost.setGeometry(view.geometryFor(shape));
-      shapes.forEach((item) => item.setAttribute('aria-pressed', String(button === item)));
-    }),
-);
+shapes.forEach((button, index) => {
+  const key = document.createElement('kbd');
+  key.textContent = String(index + 1);
+  button.prepend(key);
+  button.setAttribute('aria-keyshortcuts', key.textContent);
+  button.onclick = () => {
+    shape = button.dataset.shape as BlockShape;
+    ghost.setGeometry(view.geometryFor(shape));
+    shapes.forEach((item) => item.setAttribute('aria-pressed', String(button === item)));
+  };
+});
 el('quake').onclick = () => core.startEarthquake(select.value as Difficulty);
 el('clear').onclick = () => core.clearPlatform();
 el('early').onclick = () => core.shake();

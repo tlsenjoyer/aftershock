@@ -5,18 +5,19 @@ import type { Pose } from './game-core';
 export interface Tower {
   difficulty: Difficulty;
   score: number;
-  blocks: (Pose & { shape: BlockShape })[];
+  blocks: (Pose & { shape: BlockShape; colorIndex: number })[];
 }
 
 const levels = Object.keys(DIFFICULTIES) as Difficulty[];
 const scale = 10000;
 
 export function encodeTower(tower: Tower) {
-  const rows = tower.blocks.map(({ shape, position: p, rotation: q }) => [
+  const rows = tower.blocks.map(({ shape, colorIndex, position: p, rotation: q }) => [
     BLOCK_SHAPE_NAMES.indexOf(shape),
     ...[p.x, p.y, p.z, q.x, q.y, q.z, q.w].map((v) => Math.round(v * scale)),
+    colorIndex,
   ]);
-  return btoa(JSON.stringify([1, levels.indexOf(tower.difficulty), tower.score, rows]))
+  return btoa(JSON.stringify([2, levels.indexOf(tower.difficulty), tower.score, rows]))
     .replaceAll('+', '-')
     .replaceAll('/', '_')
     .replace(/=+$/, '');
@@ -34,7 +35,7 @@ export function decodeTower(hash: string): Tower {
   if (!Array.isArray(data) || data.length !== 4) throw invalid;
   const [version, level, score, rows] = data;
   if (
-    version !== 1 ||
+    (version !== 1 && version !== 2) ||
     !Number.isInteger(level) ||
     !levels[level] ||
     !Number.isSafeInteger(score) ||
@@ -43,13 +44,15 @@ export function decodeTower(hash: string): Tower {
     rows.length > 512
   )
     throw invalid;
-  const blocks = rows.map((row) => {
-    if (!Array.isArray(row) || row.length !== 8 || !row.every(Number.isSafeInteger)) throw invalid;
+  const blocks = rows.map((row, index) => {
+    if (!Array.isArray(row) || row.length !== (version === 1 ? 8 : 9) || !row.every(Number.isSafeInteger)) throw invalid;
+    const colorIndex = version === 1 ? index : row[8];
+    if (colorIndex < 0) throw invalid;
     const shape = BLOCK_SHAPE_NAMES[row[0]];
-    const [x, y, z, a, b, c, d] = row.slice(1).map((v) => v / scale);
+    const [x, y, z, a, b, c, d] = row.slice(1, 8).map((v) => v / scale);
     const length = Math.hypot(a, b, c, d);
     if (!shape || Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 100 || Math.abs(length - 1) > 0.001) throw invalid;
-    return { shape, position: { x, y, z }, rotation: { x: a / length, y: b / length, z: c / length, w: d / length } };
+    return { shape, colorIndex, position: { x, y, z }, rotation: { x: a / length, y: b / length, z: c / length, w: d / length } };
   });
   return { difficulty: levels[level], score, blocks };
 }

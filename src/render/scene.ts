@@ -80,7 +80,7 @@ export class GameScene {
       seen.add(block.id);
       let mesh = this.blockMeshes.get(block.id);
       if (!mesh) {
-        mesh = this.createBlockMesh(block.shape, block.id);
+        mesh = this.createBlockMesh(block.shape, block.colorIndex);
         this.blockMeshes.set(block.id, mesh);
         this.scene.add(mesh);
       }
@@ -135,11 +135,6 @@ export class GameScene {
     }
   }
 
-  /** Meshes a new Block can stand on: the Platform and every Block. */
-  placementSurfaces(): THREE.Object3D[] {
-    return [this.platformMesh, ...this.blockMeshes.values()];
-  }
-
   geometryFor(shape: BlockShape) {
     const cached = this.geometries.get(shape);
     if (cached) return cached;
@@ -155,9 +150,9 @@ export class GameScene {
     return geometry;
   }
 
-  private createBlockMesh(shape: BlockShape, id: BlockId): THREE.Mesh {
+  private createBlockMesh(shape: BlockShape, colorIndex: number): THREE.Mesh {
     const geometry = this.geometryFor(shape);
-    const color = PALETTE.blocks[(id - 1) % PALETTE.blocks.length];
+    const color = PALETTE.blocks[colorIndex % PALETTE.blocks.length];
     const mesh = new THREE.Mesh(
       geometry,
       new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true }),

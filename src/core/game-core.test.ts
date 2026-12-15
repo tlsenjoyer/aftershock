@@ -75,10 +75,22 @@ describe('Ядро игры: запрет пересечений', () => {
 
     // The ray hits the top face of the lower cube; the new cube's centre is half an edge + gap above it.
     const top = core.blocks().find((b) => b.id === lower)!.position.y + 0.05;
-    const onTop = { position: { x: 0.01, y: top + 0.05 + PLACEMENT_GAP, z: 0 } };
+    const down = { x: 0, y: -1, z: 0 };
+    const onTop = core.placement('cube', 0, 0, { origin: { x: 0.01, y: 1, z: 0 }, direction: down })!;
+    expect(onTop.position.y).toBeCloseTo(top + 0.05 + PLACEMENT_GAP, 4);
     expect(core.canPlaceBlock('cube', onTop)).toBe(true);
     core.placeBlock('cube', onTop);
     expect(core.blocks()).toHaveLength(2);
+
+    // The same clearance applies across a gap, even near the ends of two long supports.
+    core.clearPlatform();
+    for (const x of [-0.062, 0.062]) {
+      core.placeBlock('beam', { position: { x, y: 0.052, z: 0 }, rotation: blockRotation(Math.PI / 2, 0) });
+    }
+    const across = core.placement('beam', 0, 0, { origin: { x: 0.005, y: 1, z: 0.08 }, direction: down })!;
+    expect(across.position.x).toBeCloseTo(0.005, 5);
+    expect(across.position.y).toBeCloseTo(0.154, 4);
+    expect(core.canPlaceBlock('beam', across)).toBe(true);
     core.dispose();
   });
 });
@@ -124,9 +136,9 @@ describe('Ядро игры: пять форм Блоков', () => {
   it.each(onSide)('%s, положенный на бок и повёрнутый, устаивает', async (shape, restY) => {
     const core = await createGameCore();
     core.startSandbox();
-    expect(blockHalfHeight(shape, true)).toBeCloseTo(restY, 6);
+    expect(blockHalfHeight(shape, 1)).toBeCloseTo(restY, 6);
 
-    const rotation = blockRotation(0.6, true);
+    const rotation = blockRotation(0.6, 1);
     const id = core.placeBlock(shape, { position: { x: -0.2, y: restY + PLACEMENT_GAP, z: 0.1 }, rotation });
     tickSeconds(core, 3);
 
@@ -141,9 +153,9 @@ describe('Ядро игры: пять форм Блоков', () => {
   });
 
   it('стоя поворот вокруг вертикали не меняет высоту центра', () => {
-    expect(blockHalfHeight('beam', false)).toBeCloseTo(0.05, 6);
+    expect(blockHalfHeight('beam', 0)).toBeCloseTo(0.05, 6);
     // 90° yaw standing: identity tilt, quarter-turn about y.
-    const q = blockRotation(Math.PI / 2, false);
+    const q = blockRotation(Math.PI / 2, 0);
     expect(q.x).toBeCloseTo(0, 6);
     expect(q.z).toBeCloseTo(0, 6);
     expect(q.y).toBeCloseTo(Math.SQRT1_2, 6);
@@ -152,15 +164,15 @@ describe('Ядро игры: пять форм Блоков', () => {
 });
 
 describe('Ядро игры: запрет пересечений для всех форм и поворотов', () => {
-  async function sandboxWith(shape: Parameters<GameCore['placeBlock']>[0], onSide: boolean) {
+  async function sandboxWith(shape: Parameters<GameCore['placeBlock']>[0], turns: number) {
     const core = await createGameCore();
     core.startSandbox();
-    core.placeBlock(shape, { position: { x: 0, y: blockHalfHeight(shape, onSide), z: 0 }, rotation: blockRotation(0, onSide) });
+    core.placeBlock(shape, { position: { x: 0, y: blockHalfHeight(shape, turns), z: 0 }, rotation: blockRotation(0, turns) });
     return core;
   }
 
   it('брус «столбиком» занимает высоту, а не длину', async () => {
-    const core = await sandboxWith('beam', true);
+    const core = await sandboxWith('beam', 1);
     // The column is 10 cm wide and 30 cm tall, centred at x = 0.
     expect(core.canPlaceBlock('cube', { position: { x: 0.12, y: 0.05, z: 0 } })).toBe(true);
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.25, z: 0.08 } })).toBe(false);
@@ -168,7 +180,7 @@ describe('Ядро игры: запрет пересечений для всех
   });
 
   it('цилиндр круглый: куб у угла его габарита не пересекается', async () => {
-    const core = await sandboxWith('cylinder', false);
+    const core = await sandboxWith('cylinder', 0);
     // Radius 5 cm. A cube at (0.09, 0.09) has its nearest corner at (0.04, 0.04), 5.7 cm from the axis.
     expect(core.canPlaceBlock('cube', { position: { x: 0.09, y: 0.05, z: 0.09 } })).toBe(true);
     // At (0.075, 0.075) the nearest corner is 3.5 cm from the axis.
@@ -177,7 +189,7 @@ describe('Ядро игры: запрет пересечений для всех
   });
 
   it('призма треугольная: над её скатом есть место', async () => {
-    const core = await sandboxWith('prism', false);
+    const core = await sandboxWith('prism', 0);
     // Triangle in yz: base y = 0 for |z| <= 5 cm, apex at y = 10 cm; the slope top is y = 0.1 - 2|z|.
     // A cube spanning z 3..13 cm and y 5..15 cm clears the slope (y = 4 cm at z = 3 cm).
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.1, z: 0.08 } })).toBe(true);
@@ -186,12 +198,12 @@ describe('Ядро игры: запрет пересечений для всех
   });
 
   it('повёрнутый Блок проверяется с учётом поворота', async () => {
-    const core = await sandboxWith('beam', false);
+    const core = await sandboxWith('beam', 0);
     // The placed beam spans z ±5 cm. A second beam centred at z = 15 cm clears it when parallel (z 10..20 cm),
     // but yawed 90° it runs along z (0..30 cm) and hits it.
     const position = { x: 0, y: 0.05, z: 0.15 };
     expect(core.canPlaceBlock('beam', { position })).toBe(true);
-    expect(core.canPlaceBlock('beam', { position, rotation: blockRotation(Math.PI / 2, false) })).toBe(false);
+    expect(core.canPlaceBlock('beam', { position, rotation: blockRotation(Math.PI / 2, 0) })).toBe(false);
 
     core.dispose();
   });

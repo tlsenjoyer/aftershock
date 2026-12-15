@@ -31,23 +31,16 @@ export function prismVertices({ x, y, z }: Size): number[] {
   return out;
 }
 
-/**
- * The rotation of a Block turned by `yaw` radians around the vertical, optionally laid on its side first.
- * "On its side" turns the Block 90° around z, so its x extent becomes vertical: a beam stands as a column, a
- * cylinder lies down, a prism stands on its triangular end.
- */
-export function blockRotation(yaw: number, onSide: boolean): { x: number; y: number; z: number; w: number } {
+/** Tip around z in quarter turns, then yaw around the vertical in radians. */
+export function blockRotation(yaw: number, turns: number) {
   const sy = Math.sin(yaw / 2);
   const cy = Math.cos(yaw / 2);
-  if (!onSide) return { x: 0, y: sy, z: 0, w: cy };
-  const st = Math.SQRT1_2;
-  const ct = Math.SQRT1_2;
-  // yaw * tip
+  const st = Math.sin(turns * Math.PI / 4);
+  const ct = Math.cos(turns * Math.PI / 4);
   return { x: sy * st, y: sy * ct, z: cy * st, w: cy * ct };
 }
 
-/** Half the vertical extent of a Block rotated by `blockRotation(any yaw, onSide)`. */
-export function blockHalfHeight(shape: BlockShape, onSide: boolean): number {
+export function blockHalfHeight(shape: BlockShape, turns: number): number {
   const { size } = BLOCK_SHAPES[shape];
-  return (onSide ? size.x : size.y) / 2;
+  return (turns % 2 ? size.x : size.y) / 2;
 }

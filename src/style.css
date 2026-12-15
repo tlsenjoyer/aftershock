@@ -38,9 +38,6 @@ header {
 header button {
   pointer-events: auto;
 }
-#sound {
-  margin-left: auto;
-}
 main {
   position: absolute;
   left: 8vw;
@@ -108,13 +105,13 @@ select:disabled {
   cursor: default;
 }
 .primary,
-[aria-pressed='true']:not(#sound) {
+[aria-pressed='true'] {
   background: #ff7955;
   color: #321e22;
   box-shadow: 0 4px #cb5339;
 }
 .primary:hover:enabled,
-[aria-pressed='true']:not(#sound):hover:enabled {
+[aria-pressed='true']:hover:enabled {
   background: #ff906c;
 }
 section button,
@@ -149,6 +146,18 @@ footer {
 }
 #shapes {
   pointer-events: auto;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+kbd {
+  display: inline-block;
+  margin-right: 0.5em;
+  min-width: 1.55em;
+  border: 1px solid #352e4250;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.85em;
 }
 .hint {
   text-align: center;
