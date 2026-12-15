@@ -7,7 +7,7 @@
 export const EARTHQUAKE_DURATION = 5;
 
 interface Wave {
-  /** Amplitude in metres. */
+  /** Amplitude in world units. */
   amplitude: number;
   /** Frequency in Hz. */
   frequency: number;
@@ -16,20 +16,20 @@ interface Wave {
 }
 
 export interface DifficultySpec {
-  /** Peak displacement of the main wave in metres. Also scales camera shake. */
+  /** Peak displacement of the main wave in world units. Also scales camera shake. */
   amplitude: number;
   /** Frequency of the main wave in Hz. */
   frequency: number;
 }
 
 /**
- * The three Difficulties. Peak acceleration of the main wave is amplitude * (2 pi f)^2:
- * weak ~1.3 m/s^2 (a lone cube doesn't slide), medium ~6 m/s^2, strong ~24 m/s^2.
+ * The three Difficulties. Peak acceleration in m/s² is 10 * amplitude * (2 pi f)^2:
+ * weak ~1.3 m/s^2 (a lone cube doesn't slide), medium ~5.4 m/s^2, strong ~24 m/s^2.
  */
 export const DIFFICULTIES = {
-  weak: { amplitude: 0.015, frequency: 1.5 },
-  medium: { amplitude: 0.025, frequency: 2.5 },
-  strong: { amplitude: 0.05, frequency: 3.5 },
+  weak: { amplitude: 0.015, frequency: 0.47 },
+  medium: { amplitude: 0.022, frequency: 0.79 },
+  strong: { amplitude: 0.05, frequency: 1.11 },
 } as const satisfies Record<string, DifficultySpec>;
 
 export type Difficulty = keyof typeof DIFFICULTIES;

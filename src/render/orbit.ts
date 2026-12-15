@@ -50,7 +50,7 @@ export function rotate(orbit: Orbit, dx: number, dy: number): Orbit {
 }
 
 /**
- * Eases the look point toward just below the Tower's top (`towerTopY`, metres above the Platform), never lower than
+ * Eases the look point toward just below the Tower's top (`towerTopY`, world units above the Platform), never lower than
  * the starting height, so the top stays in frame as the Tower grows. Frame-rate independent.
  */
 export function follow(orbit: Orbit, towerTopY: number, dt: number): Orbit {

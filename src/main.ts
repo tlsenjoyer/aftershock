@@ -3,6 +3,7 @@ import {
   blockRotation,
   createGameCore,
   DIFFICULTIES,
+  TENTHS_PER_METRE,
   type BlockShape,
   type Difficulty,
   type Pose,
@@ -48,8 +49,8 @@ const ghost = new Ghost(view.scene, view.geometryFor(shape));
 
 const raycaster = new THREE.Raycaster();
 let pointer: THREE.Vector2 | null = null;
-/** While Shift is held, the cursor picks a Block to remove (tinted red) instead of placing one. */
-let shiftHeld = false;
+/** While Ctrl is held, the cursor picks a Block to remove (tinted red) instead of placing one. */
+let ctrlHeld = false;
 
 function setPointer(event: PointerEvent) {
   const rect = canvas.getBoundingClientRect();
@@ -60,7 +61,7 @@ function setPointer(event: PointerEvent) {
 }
 
 canvas.addEventListener('pointermove', (event) => {
-  shiftHeld = event.shiftKey;
+  ctrlHeld = event.ctrlKey;
   setPointer(event);
 });
 canvas.addEventListener('pointerleave', () => {
@@ -81,14 +82,14 @@ function blockUnderCursor() {
 }
 
 // Left click places a Block where the Ghost is (the right button belongs to the camera), unless the Core says it would overlap another Block.
-// Shift + left click removes the Block under the cursor instead.
+// Ctrl + left click removes the Block under the cursor instead.
 canvas.addEventListener('pointerdown', (event) => {
   // Nothing is placed or removed while the Earthquake runs.
   if (event.button !== 0 || !core.editable()) return;
   setPointer(event);
-  if (event.shiftKey && !keys.has('KeyQ') && !keys.has('KeyE')) {
+  if (event.ctrlKey) {
     const id = blockUnderCursor();
-    if (id !== undefined) core.removeBlock(id);
+    if (id !== undefined && core.removeBlock(id)) audio.remove();
     return;
   }
   const pose = placementUnderCursor();
@@ -102,24 +103,26 @@ window.addEventListener('keydown', (event) => {
   }
   keys.add(event.code);
   if (event.code === 'KeyR' && !event.repeat) turns = (turns + 1) % (shape === 'prism' ? 4 : 2);
-  if (event.key === 'Shift') shiftHeld = true;
+  ctrlHeld = event.ctrlKey;
   // event.code, so Ctrl+Z also works on a Russian keyboard layout.
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey) {
     event.preventDefault();
-    core.undoLastBlock();
+    if (core.undoLastBlock() !== undefined) audio.undo();
   }
 });
 window.addEventListener('keyup', (event) => {
   keys.delete(event.code);
-  if (event.key === 'Shift') shiftHeld = false;
+  ctrlHeld = event.ctrlKey;
 });
-window.addEventListener('blur', () => {
+function resetKeys() {
   keys.clear();
-  shiftHeld = false;
-});
+  ctrlHeld = false;
+}
+window.addEventListener('blur', resetKeys);
 
 const el = (id: string) => document.getElementById(id)!;
 const select = document.querySelector<HTMLSelectElement>('#difficulty')!;
+const metres = (resultTenths: number) => (resultTenths / TENTHS_PER_METRE).toLocaleString('ru-RU') + ' м';
 const names = { weak: 'Слабое', medium: 'Среднее', strong: 'Сильное' };
 const url = document.querySelector<HTMLInputElement>('#url')!;
 function screen(id: string) {
@@ -127,8 +130,7 @@ function screen(id: string) {
   document.body.classList.toggle('cover', id !== 'hud');
   el('home').hidden = id === 'menu';
   el('hud').hidden = id !== 'hud';
-  keys.clear();
-  shiftHeld = false;
+  resetKeys();
   yaw = 0;
   turns = 0;
 }
@@ -156,7 +158,7 @@ el('scores').onclick = () => {
   el('list').replaceChildren(
     ...(Object.keys(names) as Difficulty[]).map((level) => {
       const line = document.createElement('div');
-      line.textContent = names[level] + ' · ' + core.record(level) + ' см';
+      line.textContent = names[level] + ' · ' + metres(core.record(level));
       return line;
     }),
   );
@@ -180,7 +182,9 @@ shapes.forEach((button, index) => {
   button.prepend(key);
   button.setAttribute('aria-keyshortcuts', key.textContent);
   button.onclick = () => {
-    shape = button.dataset.shape as BlockShape;
+    const next = button.dataset.shape as BlockShape;
+    if (next !== shape) audio.select(next);
+    shape = next;
     ghost.setGeometry(view.geometryFor(shape));
     shapes.forEach((item) => item.setAttribute('aria-pressed', String(button === item)));
   };
@@ -193,12 +197,12 @@ function result() {
   screen('result');
   const score = core.result(),
     opponent = core.opponent();
-  el('height').textContent = score + ' см';
+  el('height').textContent = metres(score);
   el('best').textContent = core.newRecord() ? 'Новый рекорд!' : '';
   el('comparison').textContent =
     opponent === undefined
       ? ''
-      : `Вы · ${score} см　Друг · ${opponent} см. ${score === opponent ? 'Ничья' : score > opponent ? 'Вы победили!' : 'Друг победил'}`;
+      : `Вы · ${metres(score)}　Друг · ${metres(opponent)}. ${score === opponent ? 'Ничья' : score > opponent ? 'Вы победили!' : 'Друг победил'}`;
   el('share').textContent = 'Поделиться';
   url.hidden = true;
 }
@@ -226,7 +230,7 @@ function openLink() {
   }
   screen('friend');
   core.loadTower(tower);
-  el('author').textContent = names[tower.difficulty] + ' землетрясение · ' + tower.score + ' см';
+  el('author').textContent = names[tower.difficulty] + ' землетрясение · ' + metres(tower.score);
   el('replay').onclick = () => {
     core.loadTower(tower);
     core.shake();
@@ -237,9 +241,13 @@ el('again').onclick = () => play(core.difficulty());
 window.addEventListener('hashchange', openLink);
 openLink();
 
-startLoop((dt) => {
+function advance(dt: number) {
   core.tick(dt);
-  audio();
+  audio.update();
+}
+
+startLoop((dt) => {
+  advance(dt);
   const phase = core.phase(),
     quaking = phase === 'earthquake';
   if (phase === 'result' && el('result').hidden) result();
@@ -257,11 +265,15 @@ startLoop((dt) => {
   cameraControls.update(dt, core);
   view.camera.updateMatrixWorld();
   const turn = Number(keys.has('KeyQ')) - Number(keys.has('KeyE'));
-  yaw += ((turn * dt * Math.PI) / 2) * (shiftHeld ? 0.25 : 1);
-  const removing = core.editable() && shiftHeld && !keys.has('KeyQ') && !keys.has('KeyE');
+  yaw += ((turn * dt * Math.PI) / 2) * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 0.25 : 1);
+  const removing = core.editable() && ctrlHeld;
   const pose = core.editable() && !removing ? placementUnderCursor() : null;
   if (pose) ghost.show(pose, core.canPlaceBlock(shape, pose));
   else ghost.hide();
   view.setRemoveHighlight(removing ? blockUnderCursor() : undefined);
   view.render(quaking ? DIFFICULTIES[core.difficulty()].amplitude * 0.25 : 0);
+}, (dt) => {
+  const remaining = core.backgroundRemaining();
+  if (remaining > 0) advance(Math.min(dt, remaining));
+  return core.backgroundRemaining() > 0;
 });

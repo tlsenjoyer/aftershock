@@ -1,7 +1,7 @@
 /**
  * Ядро игры: the game rules and physics, with no rendering and no DOM.
  * Time only moves when the caller invokes `tick(dt)`. Inside the Core, physics runs in fixed 1/60 s steps.
- * Units are metres. The Platform's top face is at y = 0.
+ * One world unit is 10 metres. The Platform's top face is at y = 0.
  */
 import type { Tower } from './tower';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -54,6 +54,11 @@ interface Storage {
   set(key: string, value: string): void;
 }
 
+export interface Impact {
+  shape: BlockShape;
+  strength: number;
+}
+
 export interface GameCore {
   startRound(level: Difficulty): void;
   loadTower(tower: Tower): void;
@@ -63,13 +68,16 @@ export interface GameCore {
   opponent(): number | undefined;
   record(level: Difficulty): number;
   newRecord(): boolean;
+  /** Final height in tenths of a metre. */
   result(): number;
   difficulty(): Difficulty;
   phaseRemaining(): number;
   roundRemaining(): number;
+  backgroundRemaining(): number;
   editable(): boolean;
+  /** Current height in world units. */
   height(): number;
-  takeImpacts(): number[];
+  takeImpacts(): Impact[];
   /** Advances game time by `dt` seconds. Physics runs as many fixed steps as that time allows. */
   tick(dt: number): void;
   startSandbox(): void;
@@ -104,7 +112,7 @@ export const FIXED_STEP = 1 / 60;
 export const PLACEMENT_GAP = 0.002;
 
 /** Wood: shared by every Block. */
-const WOOD_DENSITY = 600; // kg/m^3
+const WOOD_DENSITY = 600; // Simulation mass per cubic world unit
 const WOOD_FRICTION = 0.6;
 const MIN_UP_NORMAL_Y = 0.3; // Includes prism slopes.
 const SUPPORT_TOLERANCE = 0.01;
@@ -112,7 +120,9 @@ const SUPPORT_TOLERANCE = 0.01;
 const MAX_DOCK_DEPTH = BLOCK_SHAPES.cube.size.x * Math.SQRT1_2 + PLACEMENT_GAP;
 const STILL = { x: 0, y: 0, z: 0 };
 const DOWN = { x: 0, y: -1, z: 0 };
-const GRAVITY = { x: 0, y: -9.81, z: 0 };
+const METRES_PER_UNIT = 10;
+export const TENTHS_PER_METRE = 10;
+const GRAVITY = { x: 0, y: -9.81 / METRES_PER_UNIT, z: 0 };
 /** A Block whose centre drops below this height has fallen off the Platform and is removed from the world. */
 export const FALL_LIMIT_Y = -1;
 
@@ -140,14 +150,19 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     platformBody,
   );
 
-  const blocks = new Map<BlockId, { shape: BlockShape; colorIndex: number; body: RAPIER.RigidBody; collider: RAPIER.Collider }>();
+  const blocks = new Map<BlockId, {
+    shape: BlockShape;
+    colorIndex: number;
+    body: RAPIER.RigidBody;
+    collider: RAPIER.Collider;
+    velocityY: number;
+  }>();
   let nextColor = 0;
   let nextId: BlockId = 1;
   let phase: Phase = 'idle';
   let accumulator = 0;
 
-  const events = new RAPIER.EventQueue(true);
-  let impacts: number[] = [];
+  let impacts: Impact[] = [];
   let level: Difficulty = 'medium';
   let steps = 0;
   let mode: 'idle' | 'sandbox' | 'round' | 'view' = 'idle';
@@ -164,6 +179,11 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
   const editable = () => phase === 'building' || phase === 'sandbox';
   const remaining = () =>
     phase === 'building' || phase === 'earthquake' || phase === 'measuring' ? durations[phase] - steps * FIXED_STEP : 0;
+
+  function backgroundRemaining() {
+    if (phase === 'earthquake') return remaining() + (mode === 'round' ? durations.measuring : 0);
+    return phase === 'measuring' ? remaining() : 0;
+  }
 
   function reset(next: typeof mode) {
     for (const id of blocks.keys()) deleteBlock(id);
@@ -219,24 +239,25 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
       const offset = earthquakeOffset(level, steps * FIXED_STEP);
       platformBody.setNextKinematicTranslation({ ...offset, y: platformRest.y });
     }
-    world.step(events);
-    // Count only new contacts so a resting tower stays silent.
-    events.drainCollisionEvents((a, b, started) => {
-      if (!started) return;
-      let impulse = 0;
-      world.contactPair(world.getCollider(a), world.getCollider(b), (manifold) => {
-        for (let i = 0; i < manifold.numContacts(); i++) impulse += manifold.contactImpulse(i);
-      });
-      if (impulse > 0) impacts.push(impulse / FIXED_STEP);
-    });
-    for (const [id, { body }] of blocks) if (body.translation().y < FALL_LIMIT_Y) deleteBlock(id);
+    world.step();
+    for (const [id, block] of blocks) {
+      // Measure the falling block's loss of speed, not the load transmitted to its supports.
+      const velocityY = block.body.linvel().y;
+      const braking = velocityY - block.velocityY;
+      // Ignore small settling motions (under 0.3 m/s) and gradual deceleration.
+      if (block.velocityY < -0.3 / METRES_PER_UNIT && braking > 0.1 / METRES_PER_UNIT) {
+        impacts.push({ shape: block.shape, strength: (block.body.mass() * braking) / FIXED_STEP });
+      }
+      block.velocityY = velocityY;
+      if (block.body.translation().y < FALL_LIMIT_Y) deleteBlock(id);
+    }
     if (phase === 'sandbox' || remaining() > 0) return;
     steps = 0;
     if (phase === 'building') shake();
     else if (phase === 'earthquake') phase = mode === 'round' ? 'measuring' : mode === 'view' ? 'view' : 'sandbox';
     else {
       phase = 'result';
-      score = Math.round(height() * 100);
+      score = Math.round(height() * METRES_PER_UNIT * TENTHS_PER_METRE);
       best = score > record(level);
       if (best) storage.set(key + level, String(score));
     }
@@ -388,13 +409,12 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     );
     const collider = world.createCollider(
       new RAPIER.ColliderDesc(blockShapeOf(shape))
-        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS)
         .setDensity(WOOD_DENSITY)
         .setFriction(WOOD_FRICTION),
       body,
     );
     const id = nextId++;
-    blocks.set(id, { shape, colorIndex, body, collider });
+    blocks.set(id, { shape, colorIndex, body, collider, velocityY: 0 });
     return id;
   }
   const states = () => [...blocks].map(([id, { shape, colorIndex, body }]) => ({ id, shape, colorIndex, ...poseOf(body) }));
@@ -436,12 +456,12 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     height,
     record,
     phaseRemaining: remaining,
-    roundRemaining: () =>
-      mode !== 'round'
-        ? 0
-        : remaining() +
-          (phase === 'building' ? durations.earthquake : 0) +
-          (phase === 'building' || phase === 'earthquake' ? durations.measuring : 0),
+    backgroundRemaining,
+    roundRemaining: () => {
+      if (mode !== 'round') return 0;
+      if (phase === 'building') return remaining() + durations.earthquake + durations.measuring;
+      return backgroundRemaining();
+    },
     difficulty: () => level,
     opponent: () => opponent,
     result: () => score,
@@ -484,7 +504,6 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     platform: () => poseOf(platformBody),
 
     dispose() {
-      events.free();
       world.free();
       blocks.clear();
     },

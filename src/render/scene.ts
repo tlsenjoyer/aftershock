@@ -19,7 +19,7 @@ export const PALETTE = {
   background: 0xf6efe6,
   platform: 0xc9b8a6,
   blocks: [0xf4a6a6, 0xa6d8f4, 0xb8e6b0, 0xf9dc9a, 0xcdb6f0],
-  /** Emissive tint on the Block under the cursor while Shift is held (about to be removed). */
+  /** Emissive tint on the Block under the cursor while Ctrl is held (about to be removed). */
   removeHighlight: 0xe02020,
 } as const;
 
@@ -117,7 +117,7 @@ export class GameScene {
   }
 
   /**
-   * Draws a frame. `shake` is a camera jitter amplitude in metres (0 for none). The jitter is applied
+   * Draws a frame. `shake` is a camera jitter amplitude in world units (0 for none). The jitter is applied
    * only for this frame and then undone, so it never fights whatever else moves the camera.
    */
   render(shake = 0) {

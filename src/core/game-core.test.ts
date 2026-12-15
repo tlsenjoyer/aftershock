@@ -24,7 +24,7 @@ describe('Ядро игры: Песочница', () => {
     tickSeconds(core, 3);
 
     const block = core.blocks().find((b) => b.id === id)!;
-    // Cube edge is 10 cm and the Platform top face is y = 0, so a resting cube's centre is at 5 cm.
+    // Cube edge is 1 m and the Platform top face is y = 0, so a resting cube's centre is at 0.5 m.
     expect(block.position.y).toBeCloseTo(0.05, 2);
     expect(block.position.x).toBeCloseTo(0.2, 2);
     expect(block.position.z).toBeCloseTo(-0.1, 2);
@@ -96,8 +96,8 @@ describe('Ядро игры: запрет пересечений', () => {
 });
 
 describe('Ядро игры: пять форм Блоков', () => {
-  // Expected resting heights of the centre, from the spec sizes: cube 10 cm, beam 10 cm tall, slab 4 cm,
-  // cylinder 10 cm tall, prism 10 cm tall.
+  // Expected resting heights of the centre, from the spec sizes: cube 1 m, beam 1 m tall, slab 0.4 m,
+  // cylinder 1 m tall, prism 1 m tall.
   const standing = [
     ['cube', 0.05],
     ['beam', 0.05],
@@ -123,8 +123,8 @@ describe('Ядро игры: пять форм Блоков', () => {
     core.dispose();
   });
 
-  // On its side the Block's x extent becomes vertical: beam 30 cm column, slab 20 cm on edge, cylinder lying
-  // (10 cm diameter), prism on its 20 cm-long axis.
+  // On its side the Block's x extent becomes vertical: beam 3 m column, slab 2 m on edge, cylinder lying
+  // (1 m diameter), prism on its 2 m-long axis.
   const onSide = [
     ['cube', 0.05],
     ['beam', 0.15],
@@ -173,7 +173,7 @@ describe('Ядро игры: запрет пересечений для всех
 
   it('брус «столбиком» занимает высоту, а не длину', async () => {
     const core = await sandboxWith('beam', 1);
-    // The column is 10 cm wide and 30 cm tall, centred at x = 0.
+    // The column is 1 m wide and 3 m tall, centred at x = 0.
     expect(core.canPlaceBlock('cube', { position: { x: 0.12, y: 0.05, z: 0 } })).toBe(true);
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.25, z: 0.08 } })).toBe(false);
     core.dispose();
@@ -181,17 +181,17 @@ describe('Ядро игры: запрет пересечений для всех
 
   it('цилиндр круглый: куб у угла его габарита не пересекается', async () => {
     const core = await sandboxWith('cylinder', 0);
-    // Radius 5 cm. A cube at (0.09, 0.09) has its nearest corner at (0.04, 0.04), 5.7 cm from the axis.
+    // Radius 5 dm. A cube at (0.09, 0.09) has its nearest corner at (0.04, 0.04), 5.7 dm from the axis.
     expect(core.canPlaceBlock('cube', { position: { x: 0.09, y: 0.05, z: 0.09 } })).toBe(true);
-    // At (0.075, 0.075) the nearest corner is 3.5 cm from the axis.
+    // At (0.075, 0.075) the nearest corner is 3.5 dm from the axis.
     expect(core.canPlaceBlock('cube', { position: { x: 0.075, y: 0.05, z: 0.075 } })).toBe(false);
     core.dispose();
   });
 
   it('призма треугольная: над её скатом есть место', async () => {
     const core = await sandboxWith('prism', 0);
-    // Triangle in yz: base y = 0 for |z| <= 5 cm, apex at y = 10 cm; the slope top is y = 0.1 - 2|z|.
-    // A cube spanning z 3..13 cm and y 5..15 cm clears the slope (y = 4 cm at z = 3 cm).
+    // Triangle in yz: base y = 0 for |z| <= 5 dm, apex at y = 1 m; in metres the slope top is y = 1 - 2|z|.
+    // A cube spanning z 3..13 dm and y 5..15 dm clears the slope (y = 4 dm at z = 3 dm).
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.1, z: 0.08 } })).toBe(true);
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.1, z: 0.04 } })).toBe(false);
     core.dispose();
@@ -199,8 +199,8 @@ describe('Ядро игры: запрет пересечений для всех
 
   it('повёрнутый Блок проверяется с учётом поворота', async () => {
     const core = await sandboxWith('beam', 0);
-    // The placed beam spans z ±5 cm. A second beam centred at z = 15 cm clears it when parallel (z 10..20 cm),
-    // but yawed 90° it runs along z (0..30 cm) and hits it.
+    // The placed beam spans z ±5 dm. A second beam centred at z = 15 dm clears it when parallel (z 1..2 m),
+    // but yawed 90° it runs along z (0..3 m) and hits it.
     const position = { x: 0, y: 0.05, z: 0.15 };
     expect(core.canPlaceBlock('beam', { position })).toBe(true);
     expect(core.canPlaceBlock('beam', { position, rotation: blockRotation(Math.PI / 2, 0) })).toBe(false);
@@ -246,7 +246,7 @@ describe('Ядро игры: отмена, удаление, упавшие Бл
     const core = await createGameCore();
     core.startSandbox();
     const onPlatform = core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
-    // Beyond the Platform's edge (half-width 0.8 m): nothing below it.
+    // Beyond the Platform's edge (half-width 8 m): nothing below it.
     core.placeBlock('cube', { position: { x: 1.2, y: 0.052, z: 0 } });
     tickSeconds(core, 3);
 
@@ -446,9 +446,9 @@ it.each([0, Math.PI / 4])('при движении к грани куба При
   const core = await createGameCore();
   core.startSandbox();
   core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
-  for (let mm = 125; mm > 50; mm--) {
-    const pose = core.placement('cube', yaw, 0, fromAbove(0, mm / 1000))!;
-    expect(core.canPlaceBlock('cube', pose), `z = ${mm} мм`).toBe(true);
+  for (let cm = 125; cm > 50; cm--) {
+    const pose = core.placement('cube', yaw, 0, fromAbove(0, cm / 1000))!;
+    expect(core.canPlaceBlock('cube', pose), `z = ${cm} см`).toBe(true);
     expect(pose.position.y).toBeCloseTo(0.052, 4);
   }
   core.dispose();
@@ -484,5 +484,28 @@ it('на боковой грани верхнего куба центр Приз
     expect(pose.position.z).toBeCloseTo(0.102, 4);
     expect(core.canPlaceBlock('cube', pose)).toBe(true);
   }
+  core.dispose();
+});
+
+it('куб падает на длину ребра (1 м) примерно за 0,45 с', async () => {
+  const core = await createGameCore();
+  core.startSandbox();
+  core.placeBlock('cube', { position: { x: 0, y: 0.15, z: 0 } });
+  core.tick(0.3);
+  expect(core.blocks()[0].position.y).toBeCloseTo(0.105, 2);
+  core.tick(0.2);
+  expect(core.blocks()[0].position.y).toBeCloseTo(0.05, 2);
+  core.dispose();
+});
+
+it.each([['beam', 'cube'], ['cube', 'beam'], ['slab', 'slab']] as const)('на опоре %s звучит только установленный сверху блок %s', async (base, top) => {
+  const core = await createGameCore();
+  core.startSandbox();
+  core.placeBlock(base, core.placement(base, 0, 0, fromAbove(0, 0))!);
+  core.tick(3);
+  core.takeImpacts();
+  core.placeBlock(top, core.placement(top, 0, 0, fromAbove(0, 0))!);
+  core.tick(1);
+  expect(core.takeImpacts().map((hit) => hit.shape)).toEqual([top]);
   core.dispose();
 });

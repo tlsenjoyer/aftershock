@@ -1,5 +1,5 @@
 /**
- * Block shapes and their fixed sizes in metres. `size` is always the bounding box of the standing Block, centred on
+ * Block shapes and their fixed sizes in world units. `size` is always the bounding box of the standing Block, centred on
  * the Block's origin, so `size.y / 2` is the half height of a standing Block.
  * - `box`: a cuboid filling `size`.
  * - `cylinder`: its axis is vertical (y); the diameter is `size.x` (= `size.z`).
@@ -19,7 +19,7 @@ export type BlockShape = keyof typeof BLOCK_SHAPES;
 /** All shapes in panel order. */
 export const BLOCK_SHAPE_NAMES = Object.keys(BLOCK_SHAPES) as BlockShape[];
 
-/** Platform dimensions in metres. Its top face is at y = 0. */
+/** Platform dimensions in world units. Its top face is at y = 0. */
 export const PLATFORM_SIZE = { x: 1.6, y: 0.12, z: 1.6 } as const;
 
 type Size = { readonly x: number; readonly y: number; readonly z: number };

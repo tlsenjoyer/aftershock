@@ -167,9 +167,6 @@ kbd {
   font-size: clamp(12px, 1vw, 15px);
 }
 @media (max-width: 1000px) {
-  header svg {
-    display: none;
-  }
   #hud {
     top: 84px;
   }
