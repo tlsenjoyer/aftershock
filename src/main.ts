@@ -3,7 +3,7 @@ import {
   blockRotation,
   createGameCore,
   DIFFICULTIES,
-  TENTHS_PER_METRE,
+  CENTIMETRES_PER_METRE,
   type BlockShape,
   type Difficulty,
   type Pose,
@@ -122,7 +122,8 @@ window.addEventListener('blur', resetKeys);
 
 const el = (id: string) => document.getElementById(id)!;
 const select = document.querySelector<HTMLSelectElement>('#difficulty')!;
-const metres = (resultTenths: number) => (resultTenths / TENTHS_PER_METRE).toLocaleString('ru-RU') + ' м';
+const metres = (centimetres: number) =>
+  (centimetres / CENTIMETRES_PER_METRE).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' м';
 const names = { weak: 'Слабое', medium: 'Среднее', strong: 'Сильное' };
 const url = document.querySelector<HTMLInputElement>('#url')!;
 function screen(id: string) {
@@ -271,7 +272,7 @@ startLoop((dt) => {
   if (pose) ghost.show(pose, core.canPlaceBlock(shape, pose));
   else ghost.hide();
   view.setRemoveHighlight(removing ? blockUnderCursor() : undefined);
-  view.render(quaking ? DIFFICULTIES[core.difficulty()].amplitude * 0.25 : 0);
+  view.render(quaking ? DIFFICULTIES[core.difficulty()].cameraShake : 0);
 }, (dt) => {
   const remaining = core.backgroundRemaining();
   if (remaining > 0) advance(Math.min(dt, remaining));

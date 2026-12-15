@@ -4,10 +4,10 @@ import { encodeTower, decodeTower } from './tower';
 
 const position = { x: 0, y: 0.052, z: 0 };
 
-it('locks editing at 30 seconds and scores after five seconds plus two', async () => {
+it('locks editing at 30 seconds and scores after six seconds plus two', async () => {
   const game = await createGameCore();
   game.startRound('weak');
-  expect(game.roundRemaining()).toBe(37);
+  expect(game.roundRemaining()).toBe(38);
   game.placeBlock('cube', { position });
   game.undoLastBlock();
   game.removeBlock(game.placeBlock('cube', { position }));
@@ -15,9 +15,9 @@ it('locks editing at 30 seconds and scores after five seconds plus two', async (
   const id = game.placeBlock('cube', { position });
   game.tick(30);
   expect(game.phase()).toBe('earthquake');
-  expect(game.phaseRemaining()).toBe(5);
+  expect(game.phaseRemaining()).toBe(6);
   expect(() => game.undoLastBlock()).toThrow();
-  game.tick(5);
+  game.tick(6);
   expect(game.phase()).toBe('measuring');
   expect(() => game.removeBlock(id)).toThrow();
   game.tick(2);
@@ -34,8 +34,8 @@ it('shares the pre-quake tower and compares a challenge on the same difficulty',
   game.placeBlock('beam', { position: { ...position, y: 0.152 }, rotation: blockRotation(0, 1) });
   game.tick(1);
   game.shake();
-  expect(game.roundRemaining()).toBe(7);
-  game.tick(7);
+  expect(game.roundRemaining()).toBe(8);
+  game.tick(8);
   const tower = decodeTower(encodeTower(game.tower()));
   expect(tower.score).toBe(30);
   expect(tower.blocks[0].position.y).toBeCloseTo(0.15);
@@ -43,14 +43,14 @@ it('shares the pre-quake tower and compares a challenge on the same difficulty',
   expect(game.blocks()[0]).toMatchObject({ shape: 'beam', colorIndex: 1 });
   expect(game.blocks()[0].rotation.z).toBeCloseTo(Math.SQRT1_2);
   game.shake();
-  game.tick(5);
+  game.tick(6);
   expect(game.phase()).toBe('view');
   game.startRound('strong');
   game.startChallenge(tower);
   expect(game.difficulty()).toBe('weak');
   game.placeBlock('cube', { position: { ...position, x: 2 } });
   game.shake();
-  game.tick(7);
+  game.tick(8);
   expect(game.result()).toBe(0);
   expect(game.opponent()).toBe(30);
   game.dispose();
@@ -62,7 +62,7 @@ it('persists only improvements per difficulty', async () => {
   for (const difficulty of ['weak', 'weak', 'medium'] as const) {
     game.startRound(difficulty);
     if (difficulty === 'weak' && !game.record('weak')) game.placeBlock('cube', { position });
-    game.tick(37);
+    game.tick(38);
     expect(game.newRecord()).toBe(difficulty === 'weak' && game.result() === 10);
   }
   game.dispose();
@@ -105,7 +105,7 @@ it('keeps the original block order as colors when replaying a v1 tower link', as
     game.loadTower(tower);
     game.shake();
     expect(game.blocks().map((block) => block.colorIndex)).toEqual([0, 1]);
-    game.tick(5);
+    game.tick(10);
   }
   game.dispose();
 });
@@ -129,7 +129,7 @@ it('reports the landing of a toppling beam even while its end touches the platfo
   game.tick(2.5);
   game.takeImpacts();
   game.shake();
-  game.tick(7);
+  game.tick(8);
   expect(game.result()).toBe(10);
   expect(game.takeImpacts().some((hit) => hit.shape === 'beam' && hit.strength > 10)).toBe(true);
   game.dispose();
@@ -152,15 +152,15 @@ it('limits background time to the quake and any remaining measurement', async ()
   game.startRound('weak');
   expect(game.backgroundRemaining()).toBe(0);
   game.shake();
-  expect(game.backgroundRemaining()).toBe(7);
-  game.tick(6);
+  expect(game.backgroundRemaining()).toBe(8);
+  game.tick(7);
   expect(game.backgroundRemaining()).toBe(1);
   game.tick(1);
   expect(game.backgroundRemaining()).toBe(0);
   game.startSandbox();
   game.startEarthquake('strong');
-  expect(game.backgroundRemaining()).toBe(5);
-  game.tick(5);
+  expect(game.backgroundRemaining()).toBe(6);
+  game.tick(6);
   expect(game.backgroundRemaining()).toBe(0);
   game.dispose();
 });

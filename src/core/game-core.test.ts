@@ -15,6 +15,28 @@ function tickSeconds(core: GameCore, seconds: number) {
   for (let t = 0; t < seconds; t += STEP) core.tick(STEP);
 }
 
+/** A one-block-wide column, placed block by block the way a player stacks it, then left to settle. */
+function buildColumn(core: GameCore, shape: 'cube' | 'cylinder', count: number) {
+  for (let i = 0; i < count; i++) {
+    core.placeBlock(shape, { position: { x: 0, y: 0.05 + PLACEMENT_GAP + i * (0.1 + PLACEMENT_GAP), z: 0 } });
+    for (let frame = 0; frame < 6; frame++) core.tick(STEP);
+  }
+  tickSeconds(core, 3);
+}
+
+/** A 30 x 30 cm tower of beams, three per layer, each layer turned a quarter from the one below. */
+function buildBeamTower(core: GameCore, layers: number) {
+  for (let i = 0; i < layers; i++) {
+    const y = 0.05 + PLACEMENT_GAP + i * (0.1 + PLACEMENT_GAP);
+    for (const offset of [-0.102, 0, 0.102]) {
+      const position = i % 2 ? { x: offset, y, z: 0 } : { x: 0, y, z: offset };
+      core.placeBlock('beam', { position, rotation: blockRotation(i % 2 ? Math.PI / 2 : 0, 0) });
+      for (let frame = 0; frame < 4; frame++) core.tick(STEP);
+    }
+  }
+  tickSeconds(core, 3);
+}
+
 describe('Ядро игры: Песочница', () => {
   it('куб, поставленный на Платформу, через несколько секунд остаётся на ней', async () => {
     const core = await createGameCore();
@@ -24,7 +46,7 @@ describe('Ядро игры: Песочница', () => {
     tickSeconds(core, 3);
 
     const block = core.blocks().find((b) => b.id === id)!;
-    // Cube edge is 1 m and the Platform top face is y = 0, so a resting cube's centre is at 0.5 m.
+    // Cube edge is 10 cm and the Platform top face is y = 0, so a resting cube's centre is at 5 cm.
     expect(block.position.y).toBeCloseTo(0.05, 2);
     expect(block.position.x).toBeCloseTo(0.2, 2);
     expect(block.position.z).toBeCloseTo(-0.1, 2);
@@ -96,8 +118,8 @@ describe('Ядро игры: запрет пересечений', () => {
 });
 
 describe('Ядро игры: пять форм Блоков', () => {
-  // Expected resting heights of the centre, from the spec sizes: cube 1 m, beam 1 m tall, slab 0.4 m,
-  // cylinder 1 m tall, prism 1 m tall.
+  // Expected resting heights of the centre, from the spec sizes: cube 10 cm, beam 10 cm tall, slab 4 cm,
+  // cylinder 10 cm tall, prism 10 cm tall.
   const standing = [
     ['cube', 0.05],
     ['beam', 0.05],
@@ -123,8 +145,8 @@ describe('Ядро игры: пять форм Блоков', () => {
     core.dispose();
   });
 
-  // On its side the Block's x extent becomes vertical: beam 3 m column, slab 2 m on edge, cylinder lying
-  // (1 m diameter), prism on its 2 m-long axis.
+  // On its side the Block's x extent becomes vertical: beam 30 cm column, slab 20 cm on edge, cylinder lying
+  // (10 cm diameter), prism on its 20 cm-long axis.
   const onSide = [
     ['cube', 0.05],
     ['beam', 0.15],
@@ -173,7 +195,7 @@ describe('Ядро игры: запрет пересечений для всех
 
   it('брус «столбиком» занимает высоту, а не длину', async () => {
     const core = await sandboxWith('beam', 1);
-    // The column is 1 m wide and 3 m tall, centred at x = 0.
+    // The column is 10 cm wide and 30 cm tall, centred at x = 0.
     expect(core.canPlaceBlock('cube', { position: { x: 0.12, y: 0.05, z: 0 } })).toBe(true);
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.25, z: 0.08 } })).toBe(false);
     core.dispose();
@@ -190,7 +212,7 @@ describe('Ядро игры: запрет пересечений для всех
 
   it('призма треугольная: над её скатом есть место', async () => {
     const core = await sandboxWith('prism', 0);
-    // Triangle in yz: base y = 0 for |z| <= 5 dm, apex at y = 1 m; in metres the slope top is y = 1 - 2|z|.
+    // Triangle in yz: base y = 0 for |z| <= 5 cm, apex at y = 10 cm; the slope top is y = 0.1 - 2|z|.
     // A cube spanning z 3..13 dm and y 5..15 dm clears the slope (y = 4 dm at z = 3 dm).
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.1, z: 0.08 } })).toBe(true);
     expect(core.canPlaceBlock('cube', { position: { x: 0, y: 0.1, z: 0.04 } })).toBe(false);
@@ -199,8 +221,8 @@ describe('Ядро игры: запрет пересечений для всех
 
   it('повёрнутый Блок проверяется с учётом поворота', async () => {
     const core = await sandboxWith('beam', 0);
-    // The placed beam spans z ±5 dm. A second beam centred at z = 15 dm clears it when parallel (z 1..2 m),
-    // but yawed 90° it runs along z (0..3 m) and hits it.
+    // The placed beam spans z ±5 cm. A second beam centred at z = 15 cm clears it when parallel (z 10..20 cm),
+    // but yawed 90° it runs along z (0..30 cm) and hits it.
     const position = { x: 0, y: 0.05, z: 0.15 };
     expect(core.canPlaceBlock('beam', { position })).toBe(true);
     expect(core.canPlaceBlock('beam', { position, rotation: blockRotation(Math.PI / 2, 0) })).toBe(false);
@@ -246,7 +268,7 @@ describe('Ядро игры: отмена, удаление, упавшие Бл
     const core = await createGameCore();
     core.startSandbox();
     const onPlatform = core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
-    // Beyond the Platform's edge (half-width 8 m): nothing below it.
+    // Beyond the Platform's edge (half-width 80 cm): nothing below it.
     core.placeBlock('cube', { position: { x: 1.2, y: 0.052, z: 0 } });
     tickSeconds(core, 3);
 
@@ -256,7 +278,7 @@ describe('Ядро игры: отмена, удаление, упавшие Бл
 });
 
 describe('Ядро игры: Землетрясение в Песочнице', () => {
-  it('трясёт Платформу по X и Z 5 секунд, затем возвращает её на место и Песочницу', async () => {
+  it('трясёт Платформу по X и Z 6 секунд, затем возвращает её на место и Песочницу', async () => {
     const core = await createGameCore();
     core.startSandbox();
     const start = core.platform().position;
@@ -267,7 +289,7 @@ describe('Ядро игры: Землетрясение в Песочнице', 
     let maxDx = 0;
     let maxDz = 0;
     let maxDy = 0;
-    for (let t = 0; t < 4.9; t += STEP) {
+    for (let t = 0; t < 5.9; t += STEP) {
       core.tick(STEP);
       const p = core.platform().position;
       maxDx = Math.max(maxDx, Math.abs(p.x - start.x));
@@ -305,7 +327,70 @@ describe('Ядро игры: Землетрясение в Песочнице', 
     core.dispose();
   });
 
-  it('Сложности заметно различаются: чем сильнее, тем дальше куб скользит по Платформе', async () => {
+  it('стопка из 80 кубов не проседает под собственным весом', async () => {
+    const core = await createGameCore();
+    core.startSandbox();
+    buildColumn(core, 'cube', 80);
+    // 8 m of cubes: soft contacts sank the stack by 11 cm and let its joints bend without toppling.
+    expect(core.height()).toBeGreaterThan(0.995 * 80 * 0.1);
+    core.dispose();
+  });
+
+  it.each(['weak', 'medium', 'strong'] as const)('на Сложности %s высокие столбы падают', async (difficulty) => {
+    for (const [shape, count] of [['cube', 12], ['cube', 20], ['cylinder', 40]] as const) {
+      const core = await createGameCore();
+      core.startSandbox();
+      buildColumn(core, shape, count);
+      expect(core.height()).toBeGreaterThan(0.99 * count * 0.1);
+      core.startEarthquake(difficulty);
+      tickSeconds(core, 8);
+      expect(core.height()).toBeLessThan(0.5 * count * 0.1);
+      core.dispose();
+    }
+  });
+
+  it.each([
+    [0.03, true],
+    [0.09, false],
+  ])('наклонная стопка из 40 кубов с центром масс в %f м от оси основания стоит: %s', async (overhang, stands) => {
+    const core = await createGameCore();
+    core.startSandbox();
+    const count = 40;
+    // Shift every cube by the same step so the whole stack's centre of mass sits `overhang` metres from the base axis.
+    // The base half-width is 5 cm, so past it the stack must topple.
+    const step = (2 * overhang) / (count - 1);
+    for (let i = 0; i < count; i++) {
+      core.placeBlock('cube', { position: { x: i * step, y: 0.05 + PLACEMENT_GAP + i * (0.1 + PLACEMENT_GAP), z: 0 } });
+      core.tick(2 * STEP);
+    }
+    tickSeconds(core, 10);
+    expect(core.height() > 0.9 * count * 0.1).toBe(stands);
+    core.dispose();
+  });
+
+  it('Сложности заметно различаются: чем сильнее, тем ниже башня, которая устоит', async () => {
+    async function survives(difficulty: Difficulty, build: (core: GameCore) => void) {
+      const core = await createGameCore();
+      core.startSandbox();
+      build(core);
+      const standing = core.height();
+      core.startEarthquake(difficulty);
+      tickSeconds(core, 8);
+      const height = core.height();
+      core.dispose();
+      return height > 0.9 * standing;
+    }
+    const column = (core: GameCore) => buildColumn(core, 'cube', 3);
+    const tower = (core: GameCore) => buildBeamTower(core, 15);
+    expect([await survives('weak', column), await survives('medium', column), await survives('strong', column)]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect([await survives('weak', tower), await survives('medium', tower)]).toEqual([true, false]);
+  });
+
+  it('куб скользит по Платформе только на сильном Землетрясении', async () => {
     async function maxSlip(difficulty: Difficulty) {
       const core = await createGameCore();
       core.startSandbox();
@@ -322,12 +407,9 @@ describe('Ядро игры: Землетрясение в Песочнице', 
       core.dispose();
       return slip;
     }
-    const weak = await maxSlip('weak');
-    const medium = await maxSlip('medium');
-    const strong = await maxSlip('strong');
-    expect(weak).toBeLessThan(0.005);
-    expect(medium).toBeGreaterThan(0.01);
-    expect(strong).toBeGreaterThan(medium * 2);
+    expect(await maxSlip('weak')).toBeLessThan(0.005);
+    expect(await maxSlip('medium')).toBeLessThan(0.005);
+    expect(await maxSlip('strong')).toBeGreaterThan(0.01);
   });
 
   it('«Очистить Платформу» убирает все Блоки', async () => {
@@ -361,7 +443,7 @@ describe('Ядро игры: Землетрясение в Песочнице', 
     expect(core.blocks()).toHaveLength(1);
     expect(core.phase()).toBe('earthquake');
 
-    tickSeconds(core, 4.5);
+    tickSeconds(core, 5.5);
     expect(core.phase()).toBe('sandbox');
     core.placeBlock('cube', { position: { x: 0.3, y: 0.052, z: 0 } });
     expect(core.blocks()).toHaveLength(2);
@@ -487,13 +569,13 @@ it('на боковой грани верхнего куба центр Приз
   core.dispose();
 });
 
-it('куб падает на длину ребра (1 м) примерно за 0,45 с', async () => {
+it('куб падает на длину ребра (10 см) примерно за 0,14 с', async () => {
   const core = await createGameCore();
   core.startSandbox();
   core.placeBlock('cube', { position: { x: 0, y: 0.15, z: 0 } });
-  core.tick(0.3);
-  expect(core.blocks()[0].position.y).toBeCloseTo(0.105, 2);
-  core.tick(0.2);
+  core.tick(0.1);
+  expect(core.blocks()[0].position.y).toBeCloseTo(0.101, 2);
+  core.tick(0.1);
   expect(core.blocks()[0].position.y).toBeCloseTo(0.05, 2);
   core.dispose();
 });

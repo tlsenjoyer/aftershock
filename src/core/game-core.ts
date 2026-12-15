@@ -1,7 +1,7 @@
 /**
  * Ядро игры: the game rules and physics, with no rendering and no DOM.
  * Time only moves when the caller invokes `tick(dt)`. Inside the Core, physics runs in fixed 1/60 s steps.
- * One world unit is 10 metres. The Platform's top face is at y = 0.
+ * World units are metres: a cube's edge is 10 cm. The Platform's top face is at y = 0.
  */
 import type { Tower } from './tower';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -68,7 +68,7 @@ export interface GameCore {
   opponent(): number | undefined;
   record(level: Difficulty): number;
   newRecord(): boolean;
-  /** Final height in tenths of a metre. */
+  /** Final height in centimetres. */
   result(): number;
   difficulty(): Difficulty;
   phaseRemaining(): number;
@@ -108,11 +108,15 @@ export interface GameCore {
 }
 
 export const FIXED_STEP = 1 / 60;
+/** Physics steps per FIXED_STEP, so that stiff contacts stay stable. */
+const SUBSTEPS = 4;
+/** Contact stiffness in Hz: an 80-cube stack sags about 3 cm instead of 11 cm at 120 Hz. */
+const CONTACT_FREQUENCY = 240;
 /** The minimum gap left between a newly placed Block and the surface beneath it, so colliders never start overlapping. */
 export const PLACEMENT_GAP = 0.002;
 
 /** Wood: shared by every Block. */
-const WOOD_DENSITY = 600; // Simulation mass per cubic world unit
+const WOOD_DENSITY = 600; // kg/m³
 const WOOD_FRICTION = 0.6;
 const MIN_UP_NORMAL_Y = 0.3; // Includes prism slopes.
 const SUPPORT_TOLERANCE = 0.01;
@@ -120,9 +124,8 @@ const SUPPORT_TOLERANCE = 0.01;
 const MAX_DOCK_DEPTH = BLOCK_SHAPES.cube.size.x * Math.SQRT1_2 + PLACEMENT_GAP;
 const STILL = { x: 0, y: 0, z: 0 };
 const DOWN = { x: 0, y: -1, z: 0 };
-const METRES_PER_UNIT = 10;
-export const TENTHS_PER_METRE = 10;
-const GRAVITY = { x: 0, y: -9.81 / METRES_PER_UNIT, z: 0 };
+export const CENTIMETRES_PER_METRE = 100;
+const GRAVITY = { x: 0, y: -9.81, z: 0 };
 /** A Block whose centre drops below this height has fallen off the Platform and is removed from the world. */
 export const FALL_LIMIT_Y = -1;
 
@@ -138,7 +141,18 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
   await initRapier();
 
   const world = new RAPIER.World(GRAVITY);
-  world.timestep = FIXED_STEP;
+  world.timestep = FIXED_STEP / SUBSTEPS;
+  // Blocks are 10 cm across, and Rapier scales its contact tolerances and sleep threshold by `lengthUnit`. At the
+  // default (1) they were ten times too coarse: stacks stayed glued with their centre of mass past the base edge, bent
+  // like a snake during an Earthquake and froze bent when they fell asleep.
+  world.lengthUnit = BLOCK_SHAPES.cube.size.y;
+  // Keep the absolute prediction distance at 2 cm so a Block falling across PLACEMENT_GAP gets a predictive
+  // contact and lands with one impact instead of sinking in and bouncing.
+  world.integrationParameters.normalizedPredictionDistance = 0.2;
+  // Wood is practically rigid, but Rapier's contacts are springs (30 Hz by default) that sink under the weight above them:
+  // a tall stack sagged, and its pre-compressed joints held a bend with the upper half's centre of mass past the edge,
+  // so tall stacks rode out Earthquakes that topple a solid column. Stiffer contacts need the smaller substep.
+  world.integrationParameters.contact_natural_frequency = CONTACT_FREQUENCY;
 
   const platformBody = world.createRigidBody(
     RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -PLATFORM_SIZE.y / 2, 0),
@@ -235,17 +249,25 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
   function stepPhysics() {
     if (phase === 'idle' || phase === 'result' || phase === 'view') return;
     steps++;
-    if (phase === 'earthquake') {
-      const offset = earthquakeOffset(level, steps * FIXED_STEP);
-      platformBody.setNextKinematicTranslation({ ...offset, y: platformRest.y });
+    const from = platformBody.translation();
+    const to = phase === 'earthquake' ? earthquakeOffset(level, steps * FIXED_STEP) : undefined;
+    for (let i = 1; i <= SUBSTEPS; i++) {
+      if (to) {
+        const u = i / SUBSTEPS;
+        platformBody.setNextKinematicTranslation({
+          x: from.x + (to.x - from.x) * u,
+          y: platformRest.y,
+          z: from.z + (to.z - from.z) * u,
+        });
+      }
+      world.step();
     }
-    world.step();
     for (const [id, block] of blocks) {
       // Measure the falling block's loss of speed, not the load transmitted to its supports.
       const velocityY = block.body.linvel().y;
       const braking = velocityY - block.velocityY;
-      // Ignore small settling motions (under 0.3 m/s) and gradual deceleration.
-      if (block.velocityY < -0.3 / METRES_PER_UNIT && braking > 0.1 / METRES_PER_UNIT) {
+      // Ignore small settling motions (under 0.1 m/s) and gradual deceleration.
+      if (block.velocityY < -0.1 && braking > 0.03) {
         impacts.push({ shape: block.shape, strength: (block.body.mass() * braking) / FIXED_STEP });
       }
       block.velocityY = velocityY;
@@ -257,7 +279,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     else if (phase === 'earthquake') phase = mode === 'round' ? 'measuring' : mode === 'view' ? 'view' : 'sandbox';
     else {
       phase = 'result';
-      score = Math.round(height() * METRES_PER_UNIT * TENTHS_PER_METRE);
+      score = Math.round(height() * CENTIMETRES_PER_METRE);
       best = score > record(level);
       if (best) storage.set(key + level, String(score));
     }

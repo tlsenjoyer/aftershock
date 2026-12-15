@@ -43,7 +43,7 @@ export function gameAudio(core: GameCore) {
   }
   function impact({ shape, strength }: Impact) {
     if (!ctx) return;
-    const intensity = Math.min(1, Math.sqrt(strength) / 5);
+    const intensity = Math.min(1, Math.sqrt(strength) / 9);
     const rate = pitch[shape] * (1.07 - Math.random() * 0.14) * (1 - 0.36 * intensity);
     const sample = intensity > 0.5 ? knock : tap;
     if (sample) {
