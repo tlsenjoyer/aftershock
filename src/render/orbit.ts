@@ -32,7 +32,7 @@ export interface Orbit {
 }
 
 export function createOrbit(): Orbit {
-  return { yaw: 0.66, pitch: 0.43, distance: 2.5, targetY: BASE_TARGET_Y };
+  return { yaw: 0.66, pitch: 0.43, distance: 2.85, targetY: BASE_TARGET_Y };
 }
 
 /** Wheel zoom: a positive `deltaY` (scrolling down) moves the camera away. */

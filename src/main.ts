@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
-  BLOCK_SHAPES,
+  blockRotation,
+  blockHalfHeight,
   createGameCore,
   DIFFICULTIES,
   PLACEMENT_GAP,
@@ -13,14 +14,39 @@ import { Ghost } from './render/ghost';
 import { startLoop } from './render/loop';
 import { GameScene } from './render/scene';
 
+import { gameAudio } from './audio';
+import { decodeTower, encodeTower, type Tower } from './core/tower';
+
 const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
-const core = await createGameCore();
+const session = new Map<string, string>();
+const core = await createGameCore({
+  get(key) {
+    if (session.has(key)) return session.get(key);
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key, value) {
+    session.set(key,value);
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      console.warn('Хранилище недоступно');
+    }
+  },
+});
+const audio = gameAudio(core);
 const view = new GameScene(canvas);
-core.startSandbox();
+
 const cameraControls = new CameraController(view.camera, canvas);
 
-const shape: BlockShape = 'cube';
-const ghost = new Ghost(view.scene, shape);
+const keys = new Set<string>();
+let yaw = 0,
+  side = false;
+let shape: BlockShape = 'cube';
+const ghost = new Ghost(view.scene, view.geometryFor(shape));
 
 /** A hit face counts as a surface to stand on only if it faces up; side faces of Blocks are not. */
 const MIN_UP_NORMAL_Y = 0.7;
@@ -58,10 +84,10 @@ function placementUnderCursor(): Pose | null {
   if (!hit?.face) return null;
   normal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld);
   if (normal.y < MIN_UP_NORMAL_Y) return null;
-  const halfHeight = BLOCK_SHAPES[shape].size.y / 2;
+  const halfHeight = blockHalfHeight(shape, side);
   return {
     position: { x: hit.point.x, y: hit.point.y + halfHeight + PLACEMENT_GAP, z: hit.point.z },
-    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    rotation: blockRotation(yaw, side),
   };
 }
 
@@ -76,9 +102,9 @@ function blockUnderCursor() {
 // Shift + left click removes the Block under the cursor instead.
 canvas.addEventListener('pointerdown', (event) => {
   // Nothing is placed or removed while the Earthquake runs.
-  if (event.button !== 0 || core.phase() !== 'sandbox') return;
+  if (event.button !== 0 || !core.editable()) return;
   setPointer(event);
-  if (event.shiftKey) {
+  if (event.shiftKey && !keys.has('KeyQ') && !keys.has('KeyE')) {
     const id = blockUnderCursor();
     if (id !== undefined) core.removeBlock(id);
     return;
@@ -88,48 +114,175 @@ canvas.addEventListener('pointerdown', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if (!core.editable()) return;
+  keys.add(event.code);
+  if (event.code === 'KeyR' && !event.repeat) side = !side;
   if (event.key === 'Shift') shiftHeld = true;
   // event.code, so Ctrl+Z also works on a Russian keyboard layout.
   if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey) {
     event.preventDefault();
-    if (core.phase() === 'sandbox') core.undoLastBlock();
+    core.undoLastBlock();
   }
 });
 window.addEventListener('keyup', (event) => {
+  keys.delete(event.code);
   if (event.key === 'Shift') shiftHeld = false;
 });
 window.addEventListener('blur', () => {
+  keys.clear();
   shiftHeld = false;
 });
 
-// Sandbox panel: pick a Difficulty, start an Earthquake, clear the Platform.
-const difficultySelect = document.querySelector<HTMLSelectElement>('#difficulty')!;
-const startButton = document.querySelector<HTMLButtonElement>('#start-earthquake')!;
-const clearButton = document.querySelector<HTMLButtonElement>('#clear-platform')!;
-let quakeDifficulty: Difficulty = 'medium';
-startButton.addEventListener('click', () => {
-  quakeDifficulty = difficultySelect.value as Difficulty;
-  core.startEarthquake(quakeDifficulty);
-});
-clearButton.addEventListener('click', () => core.clearPlatform());
+const el = (id: string) => document.getElementById(id)!;
+const select = document.querySelector<HTMLSelectElement>('#difficulty')!;
+const names = { weak: 'Слабое', medium: 'Среднее', strong: 'Сильное' };
+const url = document.querySelector<HTMLInputElement>('#url')!;
+function screen(id: string) {
+  document.querySelectorAll('section').forEach((section) => (section.hidden = section.id !== id));
+  document.body.classList.toggle('cover', id !== 'hud');
+  el('home').hidden = id === 'menu';
+  el('hud').hidden = id !== 'hud';
+  keys.clear();
+  shiftHeld = false;
+  yaw = 0;
+  side = false;
+}
+function menu() {
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  el('error').textContent = '';
+  screen('menu');
+  // A static example built from the same shapes as a player's tower.
+  const blocks: Tower['blocks'] = [];
+  function add(shape: BlockShape, x: number, y: number, side = false) {
+    blocks.push({ shape, position: { x, y, z: 0 }, rotation: blockRotation(0, side) });
+  }
+  for (const x of [-0.1, 0.1]) add('beam', x, 0.15, true);
+  add('beam', 0, 0.35);
+  for (const x of [-0.085, 0.085]) add('cylinder', x, 0.45);
+  add('slab', 0, 0.52);
+  add('cube', 0, 0.59);
+  add('prism', 0, 0.69);
+  core.loadTower({ score: 74, difficulty: 'weak', blocks });
+}
+el('home').onclick = menu;
+el('play').onclick = () => screen('levels');
+el('scores').onclick = () => {
+  screen('records');
+  el('list').replaceChildren(
+    ...(Object.keys(names) as Difficulty[]).map((level) => {
+      const line = document.createElement('div');
+      line.textContent = names[level] + ' · ' + core.record(level) + ' см';
+      return line;
+    }),
+  );
+};
+function soundLabel() {
+  el('sound').textContent = core.muted() ? 'Звук выкл.' : 'Звук вкл.';
+  el('sound').setAttribute('aria-pressed', String(!core.muted()));
+}
+soundLabel();
+el('sound').onclick = () => {
+  core.setMuted(!core.muted());
+  soundLabel();
+};
+function play(level?: Difficulty, friend?: Tower) {
+  screen('hud');
+  el('round').hidden = !level;
+  el('sandbox').hidden = !!level;
+  if (friend) core.startChallenge(friend);
+  else if (level) core.startRound(level);
+  else core.startSandbox();
+}
+el('practice').onclick = () => play();
+document
+  .querySelectorAll<HTMLButtonElement>('[data-level]')
+  .forEach((button) => (button.onclick = () => play(button.dataset.level as Difficulty)));
+const shapes = document.querySelectorAll<HTMLButtonElement>('[data-shape]');
+shapes.forEach(
+  (button) =>
+    (button.onclick = () => {
+      shape = button.dataset.shape as BlockShape;
+      ghost.setGeometry(view.geometryFor(shape));
+      shapes.forEach((item) => item.setAttribute('aria-pressed', String(button === item)));
+    }),
+);
+el('quake').onclick = () => core.startEarthquake(select.value as Difficulty);
+el('clear').onclick = () => core.clearPlatform();
+el('early').onclick = () => core.shake();
 
-/** Camera jitter as a fraction of the Difficulty's Platform amplitude: noticeable but slight. */
-const CAMERA_SHAKE_SCALE = 0.25;
+function result() {
+  screen('result');
+  const score = core.result(),
+    opponent = core.opponent();
+  el('height').textContent = score + ' см';
+  el('best').textContent = core.newRecord() ? 'Новый рекорд!' : '';
+  el('comparison').textContent =
+    opponent === undefined
+      ? ''
+      : `Вы · ${score} см　Друг · ${opponent} см. ${score === opponent ? 'Ничья' : score > opponent ? 'Вы победили!' : 'Друг победил'}`;
+  el('share').textContent = 'Поделиться';
+  url.hidden = true;
+}
+el('share').onclick = async () => {
+  const hash = encodeTower(core.tower());
+  const link = location.href.split('#')[0] + '#' + hash;
+  try {
+    await navigator.clipboard.writeText(link);
+    el('share').textContent = 'Ссылка скопирована';
+  } catch {
+    url.hidden = false;
+    url.value = link;
+    url.select();
+  }
+};
+function openLink() {
+  if (!location.hash) return menu();
+  let tower: Tower;
+  try {
+    tower = decodeTower(location.hash.slice(1));
+  } catch {
+    menu();
+    el('error').textContent = 'Ссылка на башню повреждена или устарела.';
+    return;
+  }
+  screen('friend');
+  core.loadTower(tower);
+  el('author').textContent = names[tower.difficulty] + ' землетрясение · ' + tower.score + ' см';
+  el('replay').onclick = () => {
+    core.loadTower(tower);
+    core.shake();
+  };
+  el('challenge').onclick = () => play(tower.difficulty, tower);
+}
+el('again').onclick = () => play(core.difficulty());
+window.addEventListener('hashchange', openLink);
+openLink();
 
 startLoop((dt) => {
   core.tick(dt);
-  const quaking = core.phase() === 'earthquake';
-  startButton.disabled = clearButton.disabled = difficultySelect.disabled = quaking;
+  audio();
+  const phase = core.phase(),
+    quaking = phase === 'earthquake';
+  if (phase === 'result' && el('result').hidden) result();
+  if (!el('hud').hidden) {
+    el('tools').hidden = !core.editable();
+    el('early').hidden = phase !== 'building';
+    if (!el('round').hidden) {
+      const label = phase === 'building' ? 'Стройка' : quaking ? 'Землетрясение' : 'Замер';
+      const time = `${label} · ${Math.ceil(core.phaseRemaining())} с　До конца раунда · ${Math.ceil(core.roundRemaining())} с`;
+      if (el('time').textContent !== time) el('time').textContent = time;
+    }
+  }
+  for (const id of ['quake', 'clear', 'difficulty', 'replay']) el(id).toggleAttribute('disabled', quaking);
   view.sync(core);
   cameraControls.update(dt, core);
-  // Picking below raycasts from this frame's camera pose, which three.js would otherwise only apply at render.
   view.camera.updateMatrixWorld();
-  // Re-picked every frame, so the Ghost and the highlight follow the camera and Blocks that move under a still cursor.
-  // No Ghost or remove highlight while quaking: Blocks can't be placed or removed then.
-  const pose = quaking || shiftHeld ? null : placementUnderCursor();
+  const turn = Number(keys.has('KeyQ')) - Number(keys.has('KeyE'));
+  yaw += ((turn * dt * Math.PI) / 2) * (shiftHeld ? 0.25 : 1);
+  const removing = core.editable() && shiftHeld && !keys.has('KeyQ') && !keys.has('KeyE');
+  const pose = core.editable() && !removing ? placementUnderCursor() : null;
   if (pose) ghost.show(pose, core.canPlaceBlock(shape, pose));
   else ghost.hide();
-  view.setRemoveHighlight(!quaking && shiftHeld ? blockUnderCursor() : undefined);
-  // The shake is applied inside render() and undone right after, on top of the orbit controller's pose.
-  view.render(quaking ? DIFFICULTIES[quakeDifficulty].amplitude * CAMERA_SHAKE_SCALE : 0);
+  view.setRemoveHighlight(removing ? blockUnderCursor() : undefined);
+  view.render(quaking ? DIFFICULTIES[core.difficulty()].amplitude * 0.25 : 0);
 });

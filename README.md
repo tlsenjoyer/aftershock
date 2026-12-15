@@ -1,6 +1,12 @@
 # Афтершок
 
-Browser 3D game. Public build: https://aftershock.812001.xyz
+Browser 3D game. Deployment target: https://aftershock.812001.xyz
+
+## Local development
+
+Run `npm ci`, then `npm run dev` and open the printed URL in a desktop browser with WebGL 2 and a mouse. `npm test` runs Vitest. `npm run build` type-checks and writes `dist/`.
+
+Tower links store the block poses from the start of the earthquake and the final height in centimetres. A replay starts from rest and can finish differently.
 
 ## Deploying a new version
 

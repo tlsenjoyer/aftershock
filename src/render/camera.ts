@@ -3,7 +3,7 @@
  * The maths lives in `orbit.ts`. This file only maps DOM events onto it and the result onto a three.js camera.
  */
 import type * as THREE from 'three';
-import { BLOCK_SHAPES, type GameCore } from '../core/game-core';
+import type { GameCore } from '../core/game-core';
 import { createOrbit, follow, rotate, zoom, type Orbit } from './orbit';
 
 const RIGHT_BUTTON = 2;
@@ -44,23 +44,20 @@ export class CameraController {
 
   /** Eases the look point toward the Tower's top and moves the camera. Call once per frame. */
   update(dt: number, core: GameCore) {
-    this.orbit = follow(this.orbit, towerTopY(core), dt);
+    this.orbit = follow(this.orbit, core.height(), dt);
     this.apply();
   }
 
   private apply() {
     const { yaw, pitch, distance, targetY } = this.orbit;
     const horizontal = distance * Math.cos(pitch);
-    this.camera.position.set(horizontal * Math.sin(yaw), targetY + distance * Math.sin(pitch), horizontal * Math.cos(yaw));
+    this.camera.position.set(
+      horizontal * Math.sin(yaw),
+      targetY + distance * Math.sin(pitch),
+      horizontal * Math.cos(yaw),
+    );
     this.camera.lookAt(0, targetY, 0);
   }
-}
-
-/** Highest Block top above the Platform. It ignores Block rotation, which is close enough for framing. */
-function towerTopY(core: GameCore): number {
-  let top = 0;
-  for (const block of core.blocks()) top = Math.max(top, block.position.y + BLOCK_SHAPES[block.shape].size.y / 2);
-  return top;
 }
 
 /** Normalizes a wheel delta to pixels: some browsers and devices report lines or pages. */

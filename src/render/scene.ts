@@ -3,7 +3,16 @@
  * It is a read-only view of the Core and owns no game state.
  */
 import * as THREE from 'three';
-import { BLOCK_SHAPES, PLATFORM_SIZE, type BlockId, type BlockShape, type GameCore, type Pose } from '../core/game-core';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
+import {
+  prismVertices,
+  BLOCK_SHAPES,
+  PLATFORM_SIZE,
+  type BlockId,
+  type BlockShape,
+  type GameCore,
+  type Pose,
+} from '../core/game-core';
 
 /** Pastel palette. */
 export const PALETTE = {
@@ -27,7 +36,7 @@ export class GameScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     this.scene.background = new THREE.Color(PALETTE.background);
@@ -131,15 +140,28 @@ export class GameScene {
     return [this.platformMesh, ...this.blockMeshes.values()];
   }
 
+  geometryFor(shape: BlockShape) {
+    const cached = this.geometries.get(shape);
+    if (cached) return cached;
+    const { size, kind } = BLOCK_SHAPES[shape];
+    const vertices = kind === 'prism' ? prismVertices(size) : [];
+    const geometry =
+      kind === 'cylinder'
+        ? new THREE.CylinderGeometry(size.x / 2, size.x / 2, size.y, 24)
+        : kind === 'prism'
+          ? new ConvexGeometry(Array.from({ length: 6 }, (_, i) => new THREE.Vector3().fromArray(vertices, i * 3)))
+          : new THREE.BoxGeometry(size.x, size.y, size.z);
+    this.geometries.set(shape, geometry);
+    return geometry;
+  }
+
   private createBlockMesh(shape: BlockShape, id: BlockId): THREE.Mesh {
-    let geometry = this.geometries.get(shape);
-    if (!geometry) {
-      const { x, y, z } = BLOCK_SHAPES[shape].size;
-      geometry = new THREE.BoxGeometry(x, y, z);
-      this.geometries.set(shape, geometry);
-    }
+    const geometry = this.geometryFor(shape);
     const color = PALETTE.blocks[(id - 1) % PALETTE.blocks.length];
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true }));
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({ color, roughness: 0.75, flatShading: true }),
+    );
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     return mesh;

@@ -3,7 +3,7 @@
  * decided by the Core (`canPlaceBlock`), and the Ghost only shows that answer by turning red.
  */
 import * as THREE from 'three';
-import { BLOCK_SHAPES, type BlockShape, type Pose } from '../core/game-core';
+import { type Pose } from '../core/game-core';
 
 const GHOST_COLOR = 0xffffff;
 const GHOST_BLOCKED_COLOR = 0xe05a5a;
@@ -19,8 +19,8 @@ export class Ghost {
     roughness: 0.8,
   });
 
-  constructor(scene: THREE.Scene, shape: BlockShape) {
-    this.mesh = new THREE.Mesh(geometryFor(shape), this.material);
+  constructor(scene: THREE.Scene, geometry: THREE.BufferGeometry) {
+    this.mesh = new THREE.Mesh(geometry, this.material);
     this.mesh.visible = false;
     scene.add(this.mesh);
   }
@@ -33,12 +33,11 @@ export class Ghost {
     this.mesh.visible = true;
   }
 
+  setGeometry(geometry: THREE.BufferGeometry) {
+    this.mesh.geometry = geometry;
+  }
+
   hide() {
     this.mesh.visible = false;
   }
-}
-
-function geometryFor(shape: BlockShape): THREE.BufferGeometry {
-  const { x, y, z } = BLOCK_SHAPES[shape].size;
-  return new THREE.BoxGeometry(x, y, z);
 }
