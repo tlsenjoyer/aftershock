@@ -18,13 +18,20 @@ const MIN_UP_NORMAL_Y = 0.7;
 const raycaster = new THREE.Raycaster();
 const normal = new THREE.Vector3();
 let pointer: THREE.Vector2 | null = null;
+/** While Shift is held, the cursor picks a Block to remove (tinted red) instead of placing one. */
+let shiftHeld = false;
 
-canvas.addEventListener('pointermove', (event) => {
+function setPointer(event: PointerEvent) {
   const rect = canvas.getBoundingClientRect();
   pointer = new THREE.Vector2(
     ((event.clientX - rect.left) / rect.width) * 2 - 1,
     -((event.clientY - rect.top) / rect.height) * 2 + 1,
   );
+}
+
+canvas.addEventListener('pointermove', (event) => {
+  shiftHeld = event.shiftKey;
+  setPointer(event);
 });
 canvas.addEventListener('pointerleave', () => {
   pointer = null;
@@ -48,18 +55,49 @@ function placementUnderCursor(): Pose | null {
   };
 }
 
+/** The Block under the cursor, if any. */
+function blockUnderCursor() {
+  if (!pointer) return undefined;
+  raycaster.setFromCamera(pointer, view.camera);
+  return view.blockAt(raycaster);
+}
+
 // Left click places a Block where the Ghost is, unless the Core says it would overlap another Block.
+// Shift + left click removes the Block under the cursor instead.
 canvas.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
+  setPointer(event);
+  if (event.shiftKey) {
+    const id = blockUnderCursor();
+    if (id !== undefined) core.removeBlock(id);
+    return;
+  }
   const pose = placementUnderCursor();
   if (pose && core.canPlaceBlock(shape, pose)) core.placeBlock(shape, pose);
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Shift') shiftHeld = true;
+  // event.code, so Ctrl+Z also works on a Russian keyboard layout.
+  if ((event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey) {
+    event.preventDefault();
+    core.undoLastBlock();
+  }
+});
+window.addEventListener('keyup', (event) => {
+  if (event.key === 'Shift') shiftHeld = false;
+});
+window.addEventListener('blur', () => {
+  shiftHeld = false;
 });
 
 startLoop((dt) => {
   core.tick(dt);
   view.sync(core);
-  const pose = placementUnderCursor();
+  // Re-picked every frame, so the Ghost and the highlight follow the camera and Blocks that move under a still cursor.
+  const pose = shiftHeld ? null : placementUnderCursor();
   if (pose) ghost.show(pose, core.canPlaceBlock(shape, pose));
   else ghost.hide();
+  view.setRemoveHighlight(shiftHeld ? blockUnderCursor() : undefined);
   view.render();
 });
