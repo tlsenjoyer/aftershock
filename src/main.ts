@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BLOCK_SHAPES, createGameCore, PLACEMENT_GAP, type BlockShape, type Pose } from './core/game-core';
+import { CameraController } from './render/camera';
 import { Ghost } from './render/ghost';
 import { startLoop } from './render/loop';
 import { GameScene } from './render/scene';
@@ -8,6 +9,7 @@ const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
 const core = await createGameCore();
 const view = new GameScene(canvas);
 core.startSandbox();
+const cameraControls = new CameraController(view.camera, canvas);
 
 const shape: BlockShape = 'cube';
 const ghost = new Ghost(view.scene, shape);
@@ -62,7 +64,7 @@ function blockUnderCursor() {
   return view.blockAt(raycaster);
 }
 
-// Left click places a Block where the Ghost is, unless the Core says it would overlap another Block.
+// Left click places a Block where the Ghost is (the right button belongs to the camera), unless the Core says it would overlap another Block.
 // Shift + left click removes the Block under the cursor instead.
 canvas.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
@@ -94,6 +96,9 @@ window.addEventListener('blur', () => {
 startLoop((dt) => {
   core.tick(dt);
   view.sync(core);
+  cameraControls.update(dt, core);
+  // Picking below raycasts from this frame's camera pose, which three.js would otherwise only apply at render.
+  view.camera.updateMatrixWorld();
   // Re-picked every frame, so the Ghost and the highlight follow the camera and Blocks that move under a still cursor.
   const pose = shiftHeld ? null : placementUnderCursor();
   if (pose) ghost.show(pose, core.canPlaceBlock(shape, pose));
