@@ -46,6 +46,10 @@ export interface GameCore {
    * The caller must leave a small gap above the surface (see `PLACEMENT_GAP`).
    */
   placeBlock(shape: BlockShape, pose: { position: Vec3; rotation?: Quat }): BlockId;
+  /** Removes the most recently placed Block that is still in the world. Returns its id, or `undefined` if there are none. */
+  undoLastBlock(): BlockId | undefined;
+  /** Removes a Block by id. Blocks it was holding up fall. Returns `false` if there is no such Block. */
+  removeBlock(id: BlockId): boolean;
   phase(): Phase;
   blocks(): BlockState[];
   platform(): Pose;
@@ -61,6 +65,8 @@ export const PLACEMENT_GAP = 0.002;
 const WOOD_DENSITY = 600; // kg/m^3
 const WOOD_FRICTION = 0.6;
 const GRAVITY = { x: 0, y: -9.81, z: 0 };
+/** A Block whose centre drops below this height has fallen off the Platform and is removed from the world. */
+export const FALL_LIMIT_Y = -1;
 
 let rapierReady: Promise<void> | undefined;
 
@@ -97,6 +103,14 @@ export async function createGameCore(): Promise<GameCore> {
     return { position: { x: t.x, y: t.y, z: t.z }, rotation: { x: r.x, y: r.y, z: r.z, w: r.w } };
   };
 
+  const removeBlock = (id: BlockId): boolean => {
+    const block = blocks.get(id);
+    if (!block) return false;
+    world.removeRigidBody(block.body);
+    blocks.delete(id);
+    return true;
+  };
+
   return {
     tick(dt) {
       if (!(dt > 0)) return;
@@ -104,6 +118,9 @@ export async function createGameCore(): Promise<GameCore> {
       while (accumulator >= FIXED_STEP) {
         world.step();
         accumulator -= FIXED_STEP;
+      }
+      for (const [id, { body }] of blocks) {
+        if (body.translation().y < FALL_LIMIT_Y) removeBlock(id);
       }
     },
 
@@ -130,6 +147,15 @@ export async function createGameCore(): Promise<GameCore> {
       blocks.set(id, { shape, body });
       return id;
     },
+
+    undoLastBlock() {
+      // Map iteration follows insertion order, so the last key is the most recently placed Block.
+      const last = [...blocks.keys()].at(-1);
+      if (last !== undefined) removeBlock(last);
+      return last;
+    },
+
+    removeBlock,
 
     phase: () => phase,
 

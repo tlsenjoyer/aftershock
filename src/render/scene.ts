@@ -10,6 +10,8 @@ export const PALETTE = {
   background: 0xf6efe6,
   platform: 0xc9b8a6,
   blocks: [0xf4a6a6, 0xa6d8f4, 0xb8e6b0, 0xf9dc9a, 0xcdb6f0],
+  /** Emissive tint on the Block under the cursor while Shift is held (about to be removed). */
+  removeHighlight: 0xe02020,
 } as const;
 
 export class GameScene {
@@ -19,6 +21,7 @@ export class GameScene {
   readonly platformMesh: THREE.Mesh;
   private readonly blockMeshes = new Map<BlockId, THREE.Mesh>();
   private readonly geometries = new Map<BlockShape, THREE.BufferGeometry>();
+  private highlighted: BlockId | undefined;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -82,6 +85,27 @@ export class GameScene {
         this.blockMeshes.delete(id);
       }
     }
+  }
+
+  /** The id of the nearest Block hit by the ray, if any. */
+  blockAt(raycaster: THREE.Raycaster): BlockId | undefined {
+    const hit = raycaster.intersectObjects([...this.blockMeshes.values()], false)[0];
+    if (!hit) return undefined;
+    for (const [id, mesh] of this.blockMeshes) if (mesh === hit.object) return id;
+    return undefined;
+  }
+
+  /** Tints one Block red (the one about to be removed), or clears the tint with `undefined`. */
+  setRemoveHighlight(id: BlockId | undefined) {
+    if (id === this.highlighted) return;
+    this.tint(this.highlighted, 0x000000);
+    this.highlighted = id;
+    this.tint(id, PALETTE.removeHighlight);
+  }
+
+  private tint(id: BlockId | undefined, emissive: number) {
+    const mesh = id === undefined ? undefined : this.blockMeshes.get(id);
+    if (mesh) (mesh.material as THREE.MeshStandardMaterial).emissive.setHex(emissive);
   }
 
   render() {
