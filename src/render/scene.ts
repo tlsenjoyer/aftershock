@@ -10,6 +10,8 @@ export const PALETTE = {
   background: 0xf6efe6,
   platform: 0xc9b8a6,
   blocks: [0xf4a6a6, 0xa6d8f4, 0xb8e6b0, 0xf9dc9a, 0xcdb6f0],
+  /** Emissive tint on the Block under the cursor while Shift is held (about to be removed). */
+  removeHighlight: 0xe02020,
 } as const;
 
 export class GameScene {
@@ -19,6 +21,7 @@ export class GameScene {
   readonly platformMesh: THREE.Mesh;
   private readonly blockMeshes = new Map<BlockId, THREE.Mesh>();
   private readonly geometries = new Map<BlockShape, THREE.BufferGeometry>();
+  private highlighted: BlockId | undefined;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -29,9 +32,8 @@ export class GameScene {
 
     this.scene.background = new THREE.Color(PALETTE.background);
 
+    // Pose is owned by CameraController.
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.05, 50);
-    this.camera.position.set(1.4, 1.2, 1.8);
-    this.camera.lookAt(0, 0.15, 0);
 
     // Warm, soft light: a sky/ground hemisphere fill plus a warm key light with soft shadows.
     this.scene.add(new THREE.HemisphereLight(0xfff4e0, 0xd8c8b8, 1.2));
@@ -84,8 +86,44 @@ export class GameScene {
     }
   }
 
-  render() {
-    this.renderer.render(this.scene, this.camera);
+  /** The id of the nearest Block hit by the ray, if any. */
+  blockAt(raycaster: THREE.Raycaster): BlockId | undefined {
+    const hit = raycaster.intersectObjects([...this.blockMeshes.values()], false)[0];
+    if (!hit) return undefined;
+    for (const [id, mesh] of this.blockMeshes) if (mesh === hit.object) return id;
+    return undefined;
+  }
+
+  /** Tints one Block red (the one about to be removed), or clears the tint with `undefined`. */
+  setRemoveHighlight(id: BlockId | undefined) {
+    if (id === this.highlighted) return;
+    this.tint(this.highlighted, 0x000000);
+    this.highlighted = id;
+    this.tint(id, PALETTE.removeHighlight);
+  }
+
+  private tint(id: BlockId | undefined, emissive: number) {
+    const mesh = id === undefined ? undefined : this.blockMeshes.get(id);
+    if (mesh) (mesh.material as THREE.MeshStandardMaterial).emissive.setHex(emissive);
+  }
+
+  /**
+   * Draws a frame. `shake` is a camera jitter amplitude in metres (0 for none). The jitter is applied
+   * only for this frame and then undone, so it never fights whatever else moves the camera.
+   */
+  render(shake = 0) {
+    if (shake > 0) {
+      const offset = new THREE.Vector3(
+        (Math.random() * 2 - 1) * shake,
+        (Math.random() * 2 - 1) * shake * 0.5,
+        (Math.random() * 2 - 1) * shake,
+      );
+      this.camera.position.add(offset);
+      this.renderer.render(this.scene, this.camera);
+      this.camera.position.sub(offset);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   /** Meshes a new Block can stand on: the Platform and every Block. */

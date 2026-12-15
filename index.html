@@ -7,10 +7,31 @@
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #f6efe6; }
       #game { display: block; width: 100vw; height: 100vh; }
+      #sandbox-panel {
+        position: fixed; top: 16px; left: 16px; display: flex; gap: 8px; align-items: center;
+        padding: 10px 12px; border-radius: 12px; background: rgba(255, 250, 243, 0.85);
+        box-shadow: 0 2px 10px rgba(120, 90, 60, 0.15); font: 14px system-ui, sans-serif; color: #5a4a3c;
+      }
+      #sandbox-panel select, #sandbox-panel button {
+        font: inherit; color: inherit; padding: 6px 10px; border: 1px solid #d8c8b8; border-radius: 8px; background: #fffaf3;
+      }
+      #sandbox-panel button { cursor: pointer; }
+      #sandbox-panel button:disabled, #sandbox-panel select:disabled { opacity: 0.5; cursor: default; }
     </style>
   </head>
   <body>
     <canvas id="game"></canvas>
+    <div id="sandbox-panel">
+      <label>Сложность
+        <select id="difficulty">
+          <option value="weak">слабое</option>
+          <option value="medium" selected>среднее</option>
+          <option value="strong">сильное</option>
+        </select>
+      </label>
+      <button id="start-earthquake" type="button">Землетрясение</button>
+      <button id="clear-platform" type="button">Очистить Платформу</button>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
