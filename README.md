@@ -1,42 +1,38 @@
 # Афтершок
 
-Browser 3D game. Deployment target: https://aftershock.812001.xyz
+Браузерная 3D-игра. Адрес для публикации — https://aftershock.812001.xyz
 
-## Local development
+## Локальная разработка
 
-Run `npm ci`, then `npm run dev` and open the printed URL in a desktop browser with WebGL 2 and a mouse. `npm test` runs Vitest. `npm run build` type-checks and writes `dist/`.
+Выполните `npm ci`, затем `npm run dev`. Откройте адрес из терминала в браузере с поддержкой WebGL 2 на компьютере. Для игры понадобится мышь.
 
-Tower links store the block poses from the start of the earthquake and the final height in centimetres. A replay starts from rest and can finish differently.
+Команда `npm test` запускает тесты Vitest. Команда `npm run build` проверяет типы и сохраняет сборку в каталоге `dist/`.
 
-## Deploying a new version
+Ссылка на башню хранит положение и ориентацию блоков на момент начала землетрясения, а также итоговую высоту башни в сантиметрах. При повторном запуске все блоки изначально неподвижны, поэтому результат может отличаться.
 
-The site is static: Caddy on the owner's VPS serves the `dist/` built by Vite.
-The deployment playbook, `aftershock.yml`, lives in the owner's Ansible
-repository (`vpn-ansible`); its role README, `roles/aftershock_site/README.md`,
-covers the details. The commands below assume both repositories are checked out
-side by side.
+## Публикация новой версии
 
-1. Build:
+Сайт статический. На VPS владельца проекта Caddy раздаёт файлы из каталога `dist/`, который создаёт Vite.
+Плейбук `aftershock.yml` находится в Ansible-репозитории владельца проекта (`vpn-ansible`). Подробности см. в документации роли в файле `roles/aftershock_site/README.md`.
+В инструкциях ниже предполагается, что оба репозитория находятся в одном родительском каталоге.
+
+1. Соберите проект.
 
    ```bash
    npm ci
    npm run build
    ```
 
-2. From the `vpn-ansible` root, deploy:
+2. Перейдите в корневой каталог `vpn-ansible` и запустите плейбук.
 
    ```bash
    ansible-playbook aftershock.yml
    ```
 
-   For a `dist/` elsewhere, add `-e aftershock_dist_dir=/absolute/path/to/dist`.
-   Re-running the playbook with a new build publishes it; an unchanged build
-   changes nothing.
+   Если каталог `dist/` находится в другом месте, добавьте параметр `-e aftershock_dist_dir=/absolute/path/to/dist`.
+   Чтобы опубликовать новую сборку, запустите плейбук ещё раз. Если сборка не изменилась, плейбук ничего не изменит.
 
-### One-time setup
+### Первоначальная настройка
 
-- Put the target host in the `[aftershock]` inventory group and route public
-  HTTPS to the site, as described in the role README.
-- Add a DNS `A` record for `aftershock.812001.xyz` pointing to that host's
-  public IPv4 address. Caddy issues the TLS certificate automatically once the
-  record resolves.
+- Добавьте целевой сервер в группу `[aftershock]` в инвентаре Ansible и настройте доступ к сайту из интернета по HTTPS, как описано в документации роли.
+- Создайте для домена `aftershock.812001.xyz` DNS-запись типа `A` с публичным IPv4-адресом сервера. Как только домен начнёт разрешаться в этот адрес, Caddy автоматически выпустит TLS-сертификат.
