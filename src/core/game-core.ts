@@ -4,10 +4,10 @@
  * Units are metres. The Platform's top face is at y = 0.
  */
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BLOCK_SHAPES, PLATFORM_SIZE, type BlockShape } from './shapes';
+import { BLOCK_SHAPES, PLATFORM_SIZE, prismVertices, type BlockShape } from './shapes';
 
 export type { BlockShape } from './shapes';
-export { BLOCK_SHAPES, PLATFORM_SIZE } from './shapes';
+export { BLOCK_SHAPE_NAMES, BLOCK_SHAPES, PLATFORM_SIZE, blockHalfHeight, blockRotation, prismVertices } from './shapes';
 
 export interface Vec3 {
   x: number;
@@ -101,9 +101,16 @@ export async function createGameCore(): Promise<GameCore> {
 
   const IDENTITY: Quat = { x: 0, y: 0, z: 0, w: 1 };
 
-  const blockShapeOf = (shape: BlockShape) => {
-    const { x, y, z } = BLOCK_SHAPES[shape].size;
-    return new RAPIER.Cuboid(x / 2, y / 2, z / 2);
+  const blockShapeOf = (shape: BlockShape): RAPIER.Shape => {
+    const { kind, size } = BLOCK_SHAPES[shape];
+    switch (kind) {
+      case 'box':
+        return new RAPIER.Cuboid(size.x / 2, size.y / 2, size.z / 2);
+      case 'cylinder':
+        return new RAPIER.Cylinder(size.y / 2, size.x / 2);
+      case 'prism':
+        return new RAPIER.ConvexPolyhedron(new Float32Array(prismVertices(size)), null);
+    }
   };
 
   // A direct narrow-phase check against every Block: the broad phase only learns about new colliders on the next
@@ -135,7 +142,6 @@ export async function createGameCore(): Promise<GameCore> {
     placeBlock(shape, { position, rotation = IDENTITY }) {
       if (phase !== 'sandbox') throw new Error(`Cannot place a Block in phase "${phase}"`);
       if (!canPlaceBlock(shape, { position, rotation })) throw new Error('Cannot place a Block overlapping another Block');
-      const size = BLOCK_SHAPES[shape].size;
       const body = world.createRigidBody(
         RAPIER.RigidBodyDesc.dynamic()
           .setTranslation(position.x, position.y, position.z)
@@ -143,7 +149,7 @@ export async function createGameCore(): Promise<GameCore> {
           .setCcdEnabled(true),
       );
       const collider = world.createCollider(
-        RAPIER.ColliderDesc.cuboid(size.x / 2, size.y / 2, size.z / 2)
+        new RAPIER.ColliderDesc(blockShapeOf(shape))
           .setDensity(WOOD_DENSITY)
           .setFriction(WOOD_FRICTION),
         body,
