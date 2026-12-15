@@ -382,3 +382,62 @@ describe('Ядро игры: Землетрясение в Песочнице', 
     core.dispose();
   });
 });
+
+function fromAbove(x: number, z: number) {
+  return { origin: { x, y: 1, z }, direction: { x: 0, y: -1, z: 0 } };
+}
+
+it('шестая плита встаёт на наклонённую стопку без пересечения краёв', async () => {
+  const core = await createGameCore();
+  core.startSandbox();
+  for (const [x, z] of [
+    [0.0221, -0.02274], [0.01832, 0.01973], [0.02408, -0.01687],
+    [-0.02723, -0.00311], [-0.02287, 0.00308], [-0.0018, 0.00427],
+  ]) {
+    const pose = core.placement('slab', 0, 0, fromAbove(x, z))!;
+    core.placeBlock('slab', pose);
+    core.tick(20 * STEP);
+  }
+  expect(core.blocks()).toHaveLength(6);
+  expect(core.height()).toBeGreaterThan(0.22);
+  expect(core.height()).toBeLessThan(0.26);
+  core.dispose();
+});
+
+it('перевёрнутая призма входит между двумя скатами и образует плоский верх', async () => {
+  const core = await createGameCore();
+  core.startSandbox();
+  for (const z of [-0.051, 0.051]) core.placeBlock('prism', { position: { x: 0, y: 0.052, z } });
+  const pose = core.placement('prism', 0, 2, fromAbove(0, 0))!;
+  expect(pose.position.y).toBeCloseTo(0.052, 2);
+  core.placeBlock('prism', pose);
+  const above = core.placement('cube', 0, 0, fromAbove(0, 0))!;
+  expect(above.position.y).toBeCloseTo(0.154, 2);
+  expect(core.canPlaceBlock('cube', above)).toBe(true);
+  core.dispose();
+});
+
+it.each([-1, 1])('стыковка брусьев со стороны %i сохраняет смещение вдоль грани', async (side) => {
+  const core = await createGameCore();
+  core.startSandbox();
+  core.placeBlock('beam', { position: { x: 0, y: 0.052, z: 0 } });
+  const pose = core.placement('beam', 0, 0, fromAbove(side * 0.26, 0.01))!;
+  expect(pose.position.x).toBeCloseTo(side * 0.302, 4);
+  expect(pose.position.z).toBeCloseTo(0.01, 4);
+  expect(core.canPlaceBlock('beam', pose)).toBe(true);
+  const deepOverlapPose = core.placement('beam', 0, 0, fromAbove(side * 0.2, 0.01))!;
+  expect(core.canPlaceBlock('beam', deepOverlapPose)).toBe(false);
+  core.dispose();
+});
+
+it('стыковка на двух плитах не переносит куб на более высокого соседа', async () => {
+  const core = await createGameCore();
+  core.startSandbox();
+  core.placeBlock('cube', { position: { x: 0, y: 0.05, z: 0 } });
+  for (const y of [0.02, 0.062]) core.placeBlock('slab', { position: { x: 0.152, y, z: 0 } });
+  const pose = core.placement('cube', 0, 0, fromAbove(0.08, 0))!;
+  expect(pose.position.x).toBeCloseTo(0.102, 4);
+  expect(pose.position.y).toBeCloseTo(0.134, 4);
+  expect(core.canPlaceBlock('cube', pose)).toBe(true);
+  core.dispose();
+});

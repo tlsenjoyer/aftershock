@@ -96,3 +96,16 @@ it('reports stronger impacts from a greater height', async () => {
   expect(game.takeImpacts()).toEqual([]);
   game.dispose();
 });
+
+it('keeps the original block order as colors when replaying a v1 tower link', async () => {
+  const link = btoa('[1,0,20,[[0,0,500,0,0,0,0,10000],[0,0,1500,0,0,0,0,10000]]]').replace(/=+$/, '');
+  const game = await createGameCore();
+  const tower = decodeTower(link);
+  for (let replay = 0; replay < 2; replay++) {
+    game.loadTower(tower);
+    game.shake();
+    expect(game.blocks().map((block) => block.colorIndex)).toEqual([0, 1]);
+    game.tick(5);
+  }
+  game.dispose();
+});
