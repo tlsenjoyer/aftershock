@@ -441,3 +441,32 @@ it('стыковка на двух плитах не переносит куб �
   expect(core.canPlaceBlock('cube', pose)).toBe(true);
   core.dispose();
 });
+
+it.each([0, Math.PI / 4])('при движении к грани куба Призрак не краснеет (поворот %f)', async (yaw) => {
+  const core = await createGameCore();
+  core.startSandbox();
+  core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+  for (let mm = 125; mm > 50; mm--) {
+    const pose = core.placement('cube', yaw, 0, fromAbove(0, mm / 1000))!;
+    expect(core.canPlaceBlock('cube', pose), `z = ${mm} мм`).toBe(true);
+    expect(pose.position.y).toBeCloseTo(0.052, 4);
+  }
+  core.dispose();
+});
+
+it.each([0, 1])('цилиндр стыкуется с боковой гранью бруса (поворот %i)', async (turns) => {
+  const core = await createGameCore();
+  core.startSandbox();
+  core.placeBlock('beam', { position: { x: 0, y: 0.052, z: 0 } });
+  // The ray hits the vertical face at (0.03, 0.05, 0.05).
+  const pose = core.placement('cylinder', 0, turns, {
+    origin: { x: 0.03, y: 0.8, z: 0.65 },
+    direction: { x: 0, y: -1, z: -0.8 },
+  });
+  expect(pose).not.toBeNull();
+  expect(pose!.position.x).toBeCloseTo(0.03, 3);
+  expect(pose!.position.y).toBeCloseTo(0.052, 3);
+  expect(pose!.position.z).toBeCloseTo(0.102, 3);
+  core.placeBlock('cylinder', pose!);
+  core.dispose();
+});

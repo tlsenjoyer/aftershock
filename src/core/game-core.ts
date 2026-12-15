@@ -108,7 +108,8 @@ const WOOD_DENSITY = 600; // kg/m^3
 const WOOD_FRICTION = 0.6;
 const MIN_UP_NORMAL_Y = 0.3; // Includes prism slopes.
 const SUPPORT_TOLERANCE = 0.01;
-const MAX_DOCK_DEPTH = 0.045;
+// Cover a cube up to its diagonal at 45° yaw, including contact tolerance.
+const MAX_DOCK_DEPTH = BLOCK_SHAPES.cube.size.x * Math.SQRT1_2 + PLACEMENT_GAP;
 const STILL = { x: 0, y: 0, z: 0 };
 const DOWN = { x: 0, y: -1, z: 0 };
 const GRAVITY = { x: 0, y: -9.81, z: 0 };
@@ -271,9 +272,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     return true;
   };
 
-  const placement: GameCore['placement'] = (shape, yaw, turns, { origin, direction }) => {
-    turns = ((turns % 4) + 4) % 4;
-    const ray = new RAPIER.Ray(origin, direction);
+  function firstHit(ray: RAPIER.Ray) {
     let target = platformCollider;
     let hit = platformCollider.castRayAndGetNormal(ray, Infinity, true);
     for (const { collider } of blocks.values()) {
@@ -283,6 +282,13 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
         hit = nearer;
       }
     }
+    return { hit, target };
+  }
+
+  const placement: GameCore['placement'] = (shape, yaw, turns, { origin, direction }) => {
+    turns = ((turns % 4) + 4) % 4;
+    const ray = new RAPIER.Ray(origin, direction);
+    let { hit, target } = firstHit(ray);
     const candidate = blockShapeOf(shape);
     const rotation = blockRotation(yaw, turns);
     const half = blockHalfHeight(shape, turns);
@@ -312,6 +318,15 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
         surface = { ...point, y: Math.max(0, bottom, opposite.bottom) };
       }
       supports.push({ dx, dz, top, bottom });
+    }
+    // A side hit aims at the support just outside that face. Keep bridges above the gap.
+    if (!surface && hit && target !== platformCollider && Math.abs(hit.normal.y) <= MIN_UP_NORMAL_Y) {
+      const edge = ray.pointAt(hit.timeOfImpact);
+      edge.x += hit.normal.x * PLACEMENT_GAP;
+      edge.z += hit.normal.z * PLACEMENT_GAP;
+      const down = new RAPIER.Ray(edge, DOWN);
+      ({ hit, target } = firstHit(down));
+      if (hit && hit.normal.y > MIN_UP_NORMAL_Y) surface = down.pointAt(hit.timeOfImpact);
     }
     if (!surface) return null;
     const position = { ...surface, y: surface.y + half + PLACEMENT_GAP };
