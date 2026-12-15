@@ -29,9 +29,8 @@ export class GameScene {
 
     this.scene.background = new THREE.Color(PALETTE.background);
 
+    // Pose is owned by CameraController.
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.05, 50);
-    this.camera.position.set(1.4, 1.2, 1.8);
-    this.camera.lookAt(0, 0.15, 0);
 
     // Warm, soft light: a sky/ground hemisphere fill plus a warm key light with soft shadows.
     this.scene.add(new THREE.HemisphereLight(0xfff4e0, 0xd8c8b8, 1.2));

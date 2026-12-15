@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BLOCK_SHAPES, createGameCore, PLACEMENT_GAP } from './core/game-core';
+import { CameraController } from './render/camera';
 import { startLoop } from './render/loop';
 import { GameScene } from './render/scene';
 
@@ -7,6 +8,7 @@ const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
 const core = await createGameCore();
 const view = new GameScene(canvas);
 core.startSandbox();
+const cameraControls = new CameraController(view.camera, canvas);
 
 // Left click on the Platform places a cube at the ray hit point, with a small gap above the surface.
 const raycaster = new THREE.Raycaster();
@@ -27,5 +29,6 @@ canvas.addEventListener('pointerdown', (event) => {
 startLoop((dt) => {
   core.tick(dt);
   view.sync(core);
+  cameraControls.update(dt, core);
   view.render();
 });
