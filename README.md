@@ -14,7 +14,7 @@
 
 ## Звук
 
-Для ударов использованы две записи Freesound под [CC0](https://creativecommons.org/publicdomain/zero/1.0/). [Wood Block Percussion UI Click 1](https://freesound.org/people/SignatureSoundsOrg/sounds/882366/) от SignatureSoundsOrg сокращена до короткого щелчка (`public/tap.wav`). [Wood block](https://freesound.org/people/thomasjaunism/sounds/218461/) от thomasjaunism звучит при более сильных ударах (`public/knock.wav`). Обе записи хранятся локально в моно. Web Audio добавляет резонанс и синтезирует остальные звуки.
+Для ударов блоков использованы восемь моно-сэмплов деревянных кубиков в `public/sfx/` (`impact-light-1..2.wav`, `impact-medium-1..3.wav`, `impact-heavy-1..3.wav`), нарезанных из одной студийной серии ElevenLabs Sound Effects. Web Audio воспроизводит их по силе столкновения с лёгким фильтром и без синтетического резонанса, а остальные звуки интерфейса и событий пока синтезируются программно.
 
 ## Публикация новой версии
 

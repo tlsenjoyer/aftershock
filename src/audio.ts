@@ -2,32 +2,63 @@ import type { BlockShape, GameCore, Impact } from './core/game-core';
 
 const pitch = { cube: 1, beam: 0.72, slab: 0.58, cylinder: 1.23, prism: 0.86 };
 
+const impactPitch: Record<BlockShape, number> = {
+  cylinder: 1.04,
+  cube: 1,
+  prism: 0.99,
+  slab: 0.96,
+  beam: 0.94,
+};
+
+const IMPACT_FILES = {
+  light: ['sfx/impact-light-1.wav', 'sfx/impact-light-2.wav'],
+  medium: ['sfx/impact-medium-1.wav', 'sfx/impact-medium-2.wav', 'sfx/impact-medium-3.wav'],
+  heavy: ['sfx/impact-heavy-1.wav', 'sfx/impact-heavy-2.wav', 'sfx/impact-heavy-3.wav'],
+} as const;
+
+type ImpactTier = keyof typeof IMPACT_FILES;
+
 export function gameAudio(core: GameCore) {
   let ctx: AudioContext | undefined;
   let rumble: OscillatorNode | undefined;
   let lastHit = -1;
   let previous = '';
-  let tap: AudioBuffer | undefined;
-  let knock: AudioBuffer | undefined;
+  const samples: Record<ImpactTier, AudioBuffer[]> = { light: [], medium: [], heavy: [] };
+  const lastSample: Record<ImpactTier, number> = { light: -1, medium: -1, heavy: -1 };
   async function load(context: AudioContext, name: string) {
     try {
       const response = await fetch(import.meta.env.BASE_URL + name);
+      if (!response.ok) return undefined;
       return await context.decodeAudioData(await response.arrayBuffer());
     } catch {
-      return undefined; // Keep the synthesized resonance if a sample cannot load.
+      return undefined;
     }
   }
   function unlock() {
     if (!window.AudioContext) return;
     if (!ctx) {
       ctx = new AudioContext();
-      void load(ctx, 'tap.wav').then((buffer) => (tap = buffer));
-      void load(ctx, 'knock.wav').then((buffer) => (knock = buffer));
+      for (const tier of Object.keys(IMPACT_FILES) as ImpactTier[]) {
+        for (const file of IMPACT_FILES[tier]) {
+          void load(ctx, file).then((buffer) => {
+            if (buffer) samples[tier].push(buffer);
+          });
+        }
+      }
     }
     void ctx.resume();
   }
   window.addEventListener('pointerdown', unlock, true);
   window.addEventListener('keydown', unlock, true);
+  function pick(tier: ImpactTier): AudioBuffer | undefined {
+    const list = samples[tier];
+    if (list.length === 0) return undefined;
+    if (list.length === 1) return list[0];
+    let index = Math.floor(Math.random() * (list.length - 1));
+    if (index >= lastSample[tier]) index++;
+    lastSample[tier] = index;
+    return list[index];
+  }
   function tone(frequency: number, volume: number, duration: number, delay = 0) {
     if (!ctx) return;
     const start = ctx.currentTime + delay;
@@ -42,20 +73,21 @@ export function gameAudio(core: GameCore) {
     source.stop(start + duration);
   }
   function impact({ shape, strength }: Impact) {
-    if (!ctx) return;
-    const intensity = Math.min(1, Math.sqrt(strength) / 9);
-    const rate = pitch[shape] * (1.07 - Math.random() * 0.14) * (1 - 0.36 * intensity);
-    const sample = intensity > 0.5 ? knock : tap;
-    if (sample) {
-      const source = ctx.createBufferSource();
-      const gain = ctx.createGain();
-      source.buffer = sample;
-      source.playbackRate.value = rate;
-      gain.gain.value = 0.16 + intensity * 0.32;
-      source.connect(gain).connect(ctx.destination);
-      source.start();
-    }
-    tone(270 * rate, 0.035 + intensity * 0.09, 0.1 + intensity * 0.16);
+    if (!ctx || strength < 4) return;
+    const intensity = Math.min(1, Math.sqrt(strength) / 10);
+    const tier: ImpactTier = intensity < 0.33 ? 'light' : intensity < 0.67 ? 'medium' : 'heavy';
+    const sample = pick(tier) ?? pick('medium') ?? pick('light') ?? pick('heavy');
+    if (!sample) return;
+    const source = ctx.createBufferSource();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    source.buffer = sample;
+    source.playbackRate.value = impactPitch[shape] * (0.97 + Math.random() * 0.06);
+    filter.type = 'lowpass';
+    filter.frequency.value = 1800 + intensity * 10000;
+    gain.gain.value = 0.1 + Math.pow(intensity, 1.5) * 0.72;
+    source.connect(filter).connect(gain).connect(ctx.destination);
+    source.start();
   }
 
   function update() {

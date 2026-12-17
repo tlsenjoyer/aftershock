@@ -147,6 +147,19 @@ it('does not turn a sleeping tower’s weight into a hit when the platform wakes
   game.dispose();
 });
 
+it('does not emit phantom impacts when a slightly tilted cube rocks flat on the platform', async () => {
+  const game = await createGameCore();
+  game.startSandbox();
+  const angle = (3 * Math.PI) / 180;
+  game.placeBlock('cube', {
+    position: { ...position, y: 0.053 },
+    rotation: { x: 0, y: 0, z: Math.sin(angle / 2), w: Math.cos(angle / 2) },
+  });
+  game.tick(1);
+  expect(game.takeImpacts()).toEqual([]);
+  game.dispose();
+});
+
 it('limits background time to the quake and any remaining measurement', async () => {
   const game = await createGameCore();
   game.startRound('weak');

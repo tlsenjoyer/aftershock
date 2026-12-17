@@ -266,8 +266,8 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
       // Measure the falling block's loss of speed, not the load transmitted to its supports.
       const velocityY = block.body.linvel().y;
       const braking = velocityY - block.velocityY;
-      // Ignore small settling motions (under 0.1 m/s) and gradual deceleration.
-      if (block.velocityY < -0.1 && braking > 0.03) {
+      // Ignore micro-shifts, slight rocking (under 0.14 m/s), and gentle deceleration (under 0.12 m/s).
+      if (block.velocityY < -0.14 && braking > 0.12) {
         impacts.push({ shape: block.shape, strength: (block.body.mass() * braking) / FIXED_STEP });
       }
       block.velocityY = velocityY;
