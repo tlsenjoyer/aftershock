@@ -4,6 +4,7 @@ import {
   createGameCore,
   DIFFICULTIES,
   CENTIMETRES_PER_METRE,
+  ZERO_BEVEL,
   type BlockShape,
   type Difficulty,
   type Pose,
@@ -142,7 +143,7 @@ function menu() {
   // A static example built from the same shapes as a player's tower.
   const blocks: Tower['blocks'] = [];
   function add(shape: BlockShape, x: number, y: number, turns = 0) {
-    blocks.push({ shape, colorIndex: blocks.length, position: { x, y, z: 0 }, rotation: blockRotation(0, turns) });
+    blocks.push({ shape, colorIndex: blocks.length, bevel: ZERO_BEVEL, position: { x, y, z: 0 }, rotation: blockRotation(0, turns) });
   }
   for (const x of [-0.1, 0.1]) add('beam', x, 0.15, 1);
   add('beam', 0, 0.35);

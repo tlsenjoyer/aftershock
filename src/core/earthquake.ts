@@ -28,12 +28,12 @@ export interface DifficultySpec {
  * The three Difficulties. Peak Platform acceleration and displacement, and the tallest tower that survives:
  * - weak: ~2 m/s², ~13 cm. A lone cube doesn't slide; a column of cubes stands up to ~80 cm; a three-beam-wide
  *   tower stands ~2 m and often more.
- * - medium: ~3.7 m/s², ~24 cm. A column of cubes stands only ~30 cm; a three-beam-wide tower stands ~1 m.
+ * - medium: ~4.4 m/s², ~28 cm. A column of cubes stands only ~30 cm; a three-beam-wide tower stands ~1 m.
  * - strong: ~7.4 m/s², ~49 cm. A lone cube slides; no single column stands; a three-beam-wide tower stands ~50 cm.
  */
 export const DIFFICULTIES = {
   weak: { waveAcceleration: 0.3, cameraShake: 0.004 },
-  medium: { waveAcceleration: 0.55, cameraShake: 0.0055 },
+  medium: { waveAcceleration: 0.65, cameraShake: 0.0055 },
   strong: { waveAcceleration: 1.1, cameraShake: 0.0125 },
 } as const satisfies Record<string, DifficultySpec>;
 

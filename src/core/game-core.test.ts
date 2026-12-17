@@ -10,6 +10,17 @@ import {
 } from './game-core';
 
 const STEP = 1 / 60;
+const NO_BEVEL_RANDOM = () => 0.5;
+
+function makeRandom(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 function tickSeconds(core: GameCore, seconds: number) {
   for (let t = 0; t < seconds; t += STEP) core.tick(STEP);
@@ -27,8 +38,9 @@ function buildColumn(core: GameCore, shape: 'cube' | 'cylinder', count: number) 
 /** A 30 x 30 cm tower of beams, three per layer, each layer turned a quarter from the one below. */
 function buildBeamTower(core: GameCore, layers: number) {
   for (let i = 0; i < layers; i++) {
-    const y = 0.05 + PLACEMENT_GAP + i * (0.1 + PLACEMENT_GAP);
-    for (const offset of [-0.102, 0, 0.102]) {
+    const gap = 0.004;
+    const y = 0.05 + gap + i * (0.1 + gap);
+    for (const offset of [-0.104, 0, 0.104]) {
       const position = i % 2 ? { x: offset, y, z: 0 } : { x: 0, y, z: offset };
       core.placeBlock('beam', { position, rotation: blockRotation(i % 2 ? Math.PI / 2 : 0, 0) });
       for (let frame = 0; frame < 4; frame++) core.tick(STEP);
@@ -54,7 +66,7 @@ describe('Ядро игры: Песочница', () => {
   });
 
   it('один огромный tick (вкладка была неактивна) не роняет куб с Платформы', async () => {
-    const core = await createGameCore();
+    const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
     core.startSandbox();
 
     const id = core.placeBlock('cube', { position: { x: 0, y: 0.3, z: 0 } });
@@ -90,7 +102,7 @@ describe('Ядро игры: запрет пересечений', () => {
   });
 
   it('на верх осевшего Блока поставить можно, если оставлен зазор', async () => {
-    const core = await createGameCore();
+    const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
     core.startSandbox();
     const lower = core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
     tickSeconds(core, 2);
@@ -328,7 +340,7 @@ describe('Ядро игры: Землетрясение в Песочнице', 
   });
 
   it('стопка из 80 кубов не проседает под собственным весом', async () => {
-    const core = await createGameCore();
+    const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
     core.startSandbox();
     buildColumn(core, 'cube', 80);
     // 8 m of cubes: soft contacts sank the stack by 11 cm and let its joints bend without toppling.
@@ -338,7 +350,7 @@ describe('Ядро игры: Землетрясение в Песочнице', 
 
   it.each(['weak', 'medium', 'strong'] as const)('на Сложности %s высокие столбы падают', async (difficulty) => {
     for (const [shape, count] of [['cube', 12], ['cube', 20], ['cylinder', 40]] as const) {
-      const core = await createGameCore();
+      const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
       core.startSandbox();
       buildColumn(core, shape, count);
       expect(core.height()).toBeGreaterThan(0.99 * count * 0.1);
@@ -353,7 +365,7 @@ describe('Ядро игры: Землетрясение в Песочнице', 
     [0.03, true],
     [0.09, false],
   ])('наклонная стопка из 40 кубов с центром масс в %f м от оси основания стоит: %s', async (overhang, stands) => {
-    const core = await createGameCore();
+    const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
     core.startSandbox();
     const count = 40;
     // Shift every cube by the same step so the whole stack's centre of mass sits `overhang` metres from the base axis.
@@ -368,9 +380,28 @@ describe('Ядро игры: Землетрясение в Песочнице', 
     core.dispose();
   });
 
-  it('Сложности заметно различаются: чем сильнее, тем ниже башня, которая устоит', async () => {
+  it('наклонённая высокая Башня из 40 вертикальных брусов не засыпает в воздухе и падает', async () => {
+    const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
+    core.startSandbox();
+    const count = 40;
+    const overhang = 0.09;
+    const step = (2 * overhang) / (count - 1);
+    const rotation = blockRotation(0, 1);
+    for (let i = 0; i < count; i++) {
+      core.placeBlock('beam', {
+        position: { x: i * step, y: 0.15 + PLACEMENT_GAP + i * (0.3 + PLACEMENT_GAP), z: 0 },
+        rotation,
+      });
+      core.tick(2 * STEP);
+    }
+    tickSeconds(core, 10);
+    expect(core.height()).toBeLessThan(0.5 * count * 0.3);
+    core.dispose();
+  });
+
+  it('Сложности заметно различаются: чем сильнее, тем ниже башня, которая устоит', { timeout: 15000 }, async () => {
     async function survives(difficulty: Difficulty, build: (core: GameCore) => void) {
-      const core = await createGameCore();
+      const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
       core.startSandbox();
       build(core);
       const standing = core.height();
@@ -470,7 +501,7 @@ function fromAbove(x: number, z: number) {
 }
 
 it('шестая плита встаёт на наклонённую стопку без пересечения краёв', async () => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   for (const [x, z] of [
     [0.0221, -0.02274], [0.01832, 0.01973], [0.02408, -0.01687],
@@ -500,7 +531,7 @@ it('перевёрнутая призма входит между двумя с�
 });
 
 it.each([-1, 1])('стыковка брусьев со стороны %i сохраняет смещение вдоль грани', async (side) => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   core.placeBlock('beam', { position: { x: 0, y: 0.052, z: 0 } });
   const pose = core.placement('beam', 0, 0, fromAbove(side * 0.26, 0.01))!;
@@ -513,7 +544,7 @@ it.each([-1, 1])('стыковка брусьев со стороны %i сох�
 });
 
 it('стыковка на двух плитах не переносит куб на более высокого соседа', async () => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   core.placeBlock('cube', { position: { x: 0, y: 0.05, z: 0 } });
   for (const y of [0.02, 0.062]) core.placeBlock('slab', { position: { x: 0.152, y, z: 0 } });
@@ -525,7 +556,7 @@ it('стыковка на двух плитах не переносит куб �
 });
 
 it.each([0, Math.PI / 4])('при движении к грани куба Призрак не краснеет (поворот %f)', async (yaw) => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   core.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
   for (let cm = 125; cm > 50; cm--) {
@@ -554,7 +585,7 @@ it.each([0, 1])('цилиндр стыкуется с боковой грань�
 });
 
 it('на боковой грани верхнего куба центр Призрака следует за курсором по высоте', async () => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   for (const y of [0.052, 0.156]) core.placeBlock('cube', { position: { x: 0, y, z: 0 } });
   for (const y of [0.15, 0.12, 0.19]) {
@@ -570,7 +601,7 @@ it('на боковой грани верхнего куба центр Приз
 });
 
 it('куб падает на длину ребра (10 см) примерно за 0,14 с', async () => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   core.placeBlock('cube', { position: { x: 0, y: 0.15, z: 0 } });
   core.tick(0.1);
@@ -581,7 +612,7 @@ it('куб падает на длину ребра (10 см) примерно з
 });
 
 it.each([['beam', 'cube'], ['cube', 'beam'], ['slab', 'slab']] as const)('на опоре %s звучит только установленный сверху блок %s', async (base, top) => {
-  const core = await createGameCore();
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
   core.startSandbox();
   core.placeBlock(base, core.placement(base, 0, 0, fromAbove(0, 0))!);
   core.tick(3);
@@ -590,4 +621,153 @@ it.each([['beam', 'cube'], ['cube', 'beam'], ['slab', 'slab']] as const)('на �
   core.tick(1);
   expect(core.takeImpacts().map((hit) => hit.shape)).toEqual([top]);
   core.dispose();
+});
+
+describe('Ядро игры: микроскос Блоков', () => {
+  async function collapseHeight(shape: 'cube' | 'beam' | 'cylinder', turns: number, seed: number, maxBlocks: number) {
+    const core = await createGameCore(undefined, makeRandom(seed));
+    core.startSandbox();
+    const blockHeight = 2 * blockHalfHeight(shape, turns);
+    let collapsedAt: number | undefined;
+    for (let i = 0; i < maxBlocks; i++) {
+      const top = core.blocks().reduce<{ position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number; w: number } } | undefined>(
+        (best, b) => (!best || b.position.y > best.position.y ? b : best),
+        undefined,
+      );
+      let targetX = 0;
+      let targetZ = 0;
+      if (top) {
+        const q = top.rotation;
+        const local = turns % 2 ? { x: blockHeight / 2, y: 0, z: 0 } : { x: 0, y: blockHeight / 2, z: 0 };
+        const ix = q.w * local.x + q.y * local.z - q.z * local.y;
+        const iy = q.w * local.y + q.z * local.x - q.x * local.z;
+        const iz = q.w * local.z + q.x * local.y - q.y * local.x;
+        const iw = -q.x * local.x - q.y * local.y - q.z * local.z;
+        targetX = top.position.x + ix * q.w + iw * -q.x + iy * -q.z - iz * -q.y;
+        targetZ = top.position.z + iz * q.w + iw * -q.z + ix * -q.y - iy * -q.x;
+      }
+      const pose = core.placement(shape, 0, turns, {
+        origin: { x: targetX, y: (i + 1) * blockHeight + 1, z: targetZ },
+        direction: { x: 0, y: -1, z: 0 },
+      });
+      if (!pose || !core.canPlaceBlock(shape, pose)) {
+        collapsedAt = i;
+        break;
+      }
+      core.placeBlock(shape, pose);
+      tickSeconds(core, 0.75);
+      if (core.height() < 0.85 * (i + 1) * blockHeight) {
+        collapsedAt = i + 1;
+        break;
+      }
+    }
+    core.dispose();
+    return collapsedAt;
+  }
+
+  it('одиночный столб из вертикальных брусов со случайным микроскосом падает примерно на 10–15 брусах', async () => {
+    const heights: number[] = [];
+    for (const seed of [179, 316, 453, 864, 1001]) {
+      const count = await collapseHeight('beam', 1, seed, 25);
+      expect(count).toBeDefined();
+      expect(count!).toBeLessThan(25);
+      heights.push(count!);
+    }
+    const average = heights.reduce((a, b) => a + b, 0) / heights.length;
+    expect(average).toBeGreaterThanOrEqual(10);
+    expect(average).toBeLessThanOrEqual(15);
+  });
+
+  it('одиночные столбы из кубов и цилиндров со случайным микроскосом также падают сами', async () => {
+    for (const shape of ['cube', 'cylinder'] as const) {
+      const count = await collapseHeight(shape, 0, 453, 45);
+      expect(count).toBeDefined();
+      expect(count!).toBeLessThan(45);
+    }
+  });
+
+  it('широкая перевязанная Башня из брусов стоит со случайным микроскосом и не даёт фантомных ударов', async () => {
+    const core = await createGameCore(undefined, makeRandom(101));
+    core.startSandbox();
+    buildBeamTower(core, 12);
+    expect(core.height()).toBeGreaterThan(0.95 * 1.2);
+    core.takeImpacts();
+    tickSeconds(core, 3);
+    expect(core.takeImpacts()).toEqual([]);
+    core.dispose();
+  });
+
+  it('все пять форм с максимальным микроскосом устойчивы по отдельности, а Стыковка не даёт ложных отказов', async () => {
+    const core = await createGameCore(undefined, () => 1);
+    core.startSandbox();
+    for (const [index, shape] of (['cube', 'beam', 'slab', 'cylinder', 'prism'] as const).entries()) {
+      for (const turns of [0, 1]) {
+        core.clearPlatform();
+        const half = blockHalfHeight(shape, turns);
+        const rotation = blockRotation(turns ? 0.6 : 0, turns);
+        const id = core.placeBlock(shape, { position: { x: 0, y: half + PLACEMENT_GAP, z: 0 }, rotation });
+        tickSeconds(core, 2);
+        const block = core.blocks().find((b) => b.id === id)!;
+        expect(block.bevel).toEqual([1, 1]);
+        expect(block.position.y).toBeCloseTo(half, 2);
+        expect(Math.hypot(block.position.x, block.position.z)).toBeLessThan(0.01);
+        const r = block.rotation;
+        const dot = r.x * rotation.x + r.y * rotation.y + r.z * rotation.z + r.w * rotation.w;
+        expect(Math.abs(dot)).toBeGreaterThan(0.999);
+      }
+      // Side docking and top stacking on a beveled block never falsely fail canPlaceBlock.
+      core.clearPlatform();
+      const base = core.placement(shape, 0, 0, fromAbove(0, 0))!;
+      core.placeBlock(shape, base);
+      tickSeconds(core, 0.5);
+      const onTop = core.placement(shape, 0, 0, fromAbove(0, 0))!;
+      expect(core.canPlaceBlock(shape, onTop), `top of ${shape} #${index}`).toBe(true);
+      const beside = core.placement('cube', 0, 0, fromAbove(0.14, 0))!;
+      expect(core.canPlaceBlock('cube', beside), `beside ${shape}`).toBe(true);
+    }
+    core.dispose();
+  });
+
+  it('три Сложности сохраняют различие при случайном микроскосе', { timeout: 15000 }, async () => {
+    async function survives(difficulty: Difficulty, build: (core: GameCore) => void) {
+      const core = await createGameCore(undefined, makeRandom(202));
+      core.startSandbox();
+      build(core);
+      const standing = core.height();
+      core.startEarthquake(difficulty);
+      tickSeconds(core, 8);
+      const height = core.height();
+      core.dispose();
+      return height > 0.9 * standing;
+    }
+    const column = (core: GameCore) => buildColumn(core, 'cube', 3);
+    const tower = (core: GameCore) => buildBeamTower(core, 15);
+    expect([await survives('weak', column), await survives('medium', column), await survives('strong', column)]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect([await survives('weak', tower), await survives('medium', tower)]).toEqual([true, false]);
+  });
+});
+
+describe('Призрак над скошенным Блоком', () => {
+  it('не краснеет над краем цилиндра на боку при любом микроскосе', async () => {
+    const refused: string[] = [];
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const core = await createGameCore(undefined, makeRandom(seed));
+      core.startSandbox();
+      const base = core.placement('cylinder', 0, 1, fromAbove(0, 0))!;
+      core.placeBlock('cylinder', base);
+      core.tick(20 * STEP);
+      for (const shape of ['cube', 'beam'] as const) {
+        for (let z = -0.07; z <= 0.07; z += 0.0005) {
+          const pose = core.placement(shape, 0, 0, fromAbove(0.01, z));
+          if (pose && !core.canPlaceBlock(shape, pose)) refused.push(`${seed}:${shape}:${z.toFixed(4)}`);
+        }
+      }
+      core.dispose();
+    }
+    expect(refused).toEqual([]);
+  });
 });

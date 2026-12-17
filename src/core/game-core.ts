@@ -5,17 +5,27 @@
  */
 import type { Tower } from './tower';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { blockHalfHeight, blockRotation, BLOCK_SHAPES, PLATFORM_SIZE, prismVertices, type BlockShape } from './shapes';
+import {
+  BEVEL_SCALE,
+  blockHalfHeight,
+  blockRotation,
+  blockVertices,
+  BLOCK_SHAPES,
+  PLATFORM_SIZE,
+  type Bevel,
+  type BlockShape,
+} from './shapes';
 import { EARTHQUAKE_DURATION, earthquakeOffset, type Difficulty } from './earthquake';
 
-export type { BlockShape } from './shapes';
+export type { Bevel, BlockShape } from './shapes';
 export {
   BLOCK_SHAPE_NAMES,
   BLOCK_SHAPES,
   PLATFORM_SIZE,
+  ZERO_BEVEL,
   blockHalfHeight,
   blockRotation,
-  prismVertices,
+  blockVertices,
 } from './shapes';
 export type { Difficulty } from './earthquake';
 export { DIFFICULTIES, EARTHQUAKE_DURATION } from './earthquake';
@@ -44,6 +54,7 @@ export interface BlockState extends Pose {
   id: BlockId;
   colorIndex: number;
   shape: BlockShape;
+  bevel: Bevel;
 }
 
 export type Phase = 'idle' | 'sandbox' | 'building' | 'earthquake' | 'measuring' | 'result' | 'view';
@@ -110,10 +121,17 @@ export interface GameCore {
 export const FIXED_STEP = 1 / 60;
 /** Physics steps per FIXED_STEP, so that stiff contacts stay stable. */
 const SUBSTEPS = 4;
-/** Contact stiffness in Hz: an 80-cube stack sags about 3 cm instead of 11 cm at 120 Hz. */
-const CONTACT_FREQUENCY = 240;
+/** Contact stiffness in Hz: keeps tall stacks rigid without noticeable sag. */
+const CONTACT_FREQUENCY = 300;
+const SOLVER_ITERATIONS = 16;
+const INTERNAL_PGS_ITERATIONS = 4;
 /** The minimum gap left between a newly placed Block and the surface beneath it, so colliders never start overlapping. */
 export const PLACEMENT_GAP = 0.002;
+/** Distance (m) below which two surfaces count as touching, so bevelled Blocks still dock flush. */
+const CONTACT_EPSILON = 1e-5;
+/** Step (m) and count of the lifts (up to 2 cm in all) that free a pose caught inside a rim. */
+const RIM_LIFT_STEP = 0.001;
+const RIM_LIFT_STEPS = 20;
 
 /** Wood: shared by every Block. */
 const WOOD_DENSITY = 600; // kg/m³
@@ -137,7 +155,10 @@ function initRapier(): Promise<void> {
   return rapierReady;
 }
 
-export async function createGameCore(storage: Storage = new Map<string, string>()): Promise<GameCore> {
+export async function createGameCore(
+  storage: Storage = new Map<string, string>(),
+  random: () => number = Math.random,
+): Promise<GameCore> {
   await initRapier();
 
   const world = new RAPIER.World(GRAVITY);
@@ -153,6 +174,8 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
   // a tall stack sagged, and its pre-compressed joints held a bend with the upper half's centre of mass past the edge,
   // so tall stacks rode out Earthquakes that topple a solid column. Stiffer contacts need the smaller substep.
   world.integrationParameters.contact_natural_frequency = CONTACT_FREQUENCY;
+  world.integrationParameters.numSolverIterations = SOLVER_ITERATIONS;
+  world.integrationParameters.numInternalPgsIterations = INTERNAL_PGS_ITERATIONS;
 
   const platformBody = world.createRigidBody(
     RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, -PLATFORM_SIZE.y / 2, 0),
@@ -167,6 +190,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
   const blocks = new Map<BlockId, {
     shape: BlockShape;
     colorIndex: number;
+    bevel: Bevel;
     body: RAPIER.RigidBody;
     collider: RAPIER.Collider;
     velocityY: number;
@@ -293,7 +317,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
 
   const IDENTITY: Quat = { x: 0, y: 0, z: 0, w: 1 };
 
-  const blockShapeOf = (shape: BlockShape): RAPIER.Shape => {
+  const nominalShapeOf = (shape: BlockShape): RAPIER.Shape => {
     const { kind, size } = BLOCK_SHAPES[shape];
     switch (kind) {
       case 'box':
@@ -301,14 +325,14 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
       case 'cylinder':
         return new RAPIER.Cylinder(size.y / 2, size.x / 2);
       case 'prism':
-        return new RAPIER.ConvexPolyhedron(new Float32Array(prismVertices(size)), null);
+        return new RAPIER.ConvexPolyhedron(blockVertices(shape), null);
     }
   };
 
   // A direct narrow-phase check against every Block: the broad phase only learns about new colliders on the next
   // step, so `world.intersectionWithShape` would miss a Block placed in the same frame. Towers are small, so O(n) is fine.
   const canPlaceBlock: GameCore['canPlaceBlock'] = (shape, { position, rotation = IDENTITY }) => {
-    const candidate = blockShapeOf(shape);
+    const candidate = nominalShapeOf(shape);
     for (const { collider } of blocks.values()) {
       if (collider.intersectsShape(candidate, position, rotation)) return false;
     }
@@ -332,7 +356,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     turns = ((turns % 4) + 4) % 4;
     const ray = new RAPIER.Ray(origin, direction);
     let { hit, target } = firstHit(ray);
-    const candidate = blockShapeOf(shape);
+    const candidate = nominalShapeOf(shape);
     const rotation = blockRotation(yaw, turns);
     const half = blockHalfHeight(shape, turns);
     let surface = hit && hit.normal.y > MIN_UP_NORMAL_Y ? ray.pointAt(hit.timeOfImpact) : null;
@@ -397,17 +421,24 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
           continue;
         }
         // A taller neighbour may be easier to clear vertically. Measure its side at mid-height instead.
-        if (contact.distance > 0) continue;
+        if (contact.distance > CONTACT_EPSILON) continue;
         contact = collider.contactShape(candidate, { ...position, y: body.translation().y }, rotation, 0);
         if (!contact) continue;
       }
       const { normal1: n, distance } = contact;
       // Project sloping contacts onto the horizontal plane so adjacent prisms stay on the same level.
       const horizontal = Math.hypot(n.x, n.z);
-      if (horizontal > 0.8 && distance <= 0 && -distance <= MAX_DOCK_DEPTH * horizontal) {
+      if (horizontal > 0.8 && distance <= CONTACT_EPSILON && -distance <= MAX_DOCK_DEPTH * horizontal) {
         const shift = (PLACEMENT_GAP - distance) / (horizontal * horizontal);
         position.x += n.x * shift;
         position.z += n.z * shift;
+      }
+    }
+    // A steep or bevelled rim can leave the pose inside the Block below. Rest it on that Block with the smallest lift that clears it.
+    if (!canPlaceBlock(shape, { position, rotation })) {
+      for (let step = 1; step <= RIM_LIFT_STEPS; step++) {
+        const lifted = { ...position, y: position.y + step * RIM_LIFT_STEP };
+        if (canPlaceBlock(shape, { position: lifted, rotation })) return { position: lifted, rotation };
       }
     }
     return { position, rotation };
@@ -422,24 +453,29 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     return true;
   };
 
-  function addBlock(shape: BlockShape, { position, rotation }: Pose, colorIndex: number) {
+  const sampleBevelAxis = () => Math.max(-1, Math.min(1, Math.round((random() * 2 - 1) * BEVEL_SCALE) / BEVEL_SCALE));
+  const randomBevel = (): Bevel => [sampleBevelAxis(), sampleBevelAxis()];
+
+  function addBlock(shape: BlockShape, { position, rotation }: Pose, colorIndex: number, bevel: Bevel) {
     const body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(position.x, position.y, position.z)
         .setRotation(rotation)
+        .setCanSleep(false)
         .setCcdEnabled(true),
     );
     const collider = world.createCollider(
-      new RAPIER.ColliderDesc(blockShapeOf(shape))
+      new RAPIER.ColliderDesc(new RAPIER.ConvexPolyhedron(blockVertices(shape, bevel), null))
         .setDensity(WOOD_DENSITY)
         .setFriction(WOOD_FRICTION),
       body,
     );
     const id = nextId++;
-    blocks.set(id, { shape, colorIndex, body, collider, velocityY: 0 });
+    blocks.set(id, { shape, colorIndex, bevel, body, collider, velocityY: 0 });
     return id;
   }
-  const states = () => [...blocks].map(([id, { shape, colorIndex, body }]) => ({ id, shape, colorIndex, ...poseOf(body) }));
+  const states = () =>
+    [...blocks].map(([id, { shape, colorIndex, bevel, body }]) => ({ id, shape, colorIndex, bevel, ...poseOf(body) }));
 
   return {
     tick(dt) {
@@ -466,7 +502,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     loadTower(tower) {
       reset('view');
       level = tower.difficulty;
-      for (const block of tower.blocks) addBlock(block.shape, block, block.colorIndex);
+      for (const block of tower.blocks) addBlock(block.shape, block, block.colorIndex, block.bevel);
     },
     shake,
     startEarthquake(difficulty) {
@@ -498,7 +534,7 @@ export async function createGameCore(storage: Storage = new Map<string, string>(
     canPlaceBlock,
     placeBlock(shape, { position, rotation = IDENTITY }) {
       if (!editable() || !canPlaceBlock(shape, { position, rotation })) throw new Error('Cannot place Block');
-      return addBlock(shape, { position, rotation }, nextColor++);
+      return addBlock(shape, { position, rotation }, nextColor++, randomBevel());
     },
     undoLastBlock() {
       if (!editable()) throw new Error('Cannot undo');

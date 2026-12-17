@@ -5,9 +5,9 @@
 import * as THREE from 'three';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import {
-  prismVertices,
-  BLOCK_SHAPES,
+  blockVertices,
   PLATFORM_SIZE,
+  type Bevel,
   type BlockId,
   type BlockShape,
   type GameCore,
@@ -80,7 +80,7 @@ export class GameScene {
       seen.add(block.id);
       let mesh = this.blockMeshes.get(block.id);
       if (!mesh) {
-        mesh = this.createBlockMesh(block.shape, block.colorIndex);
+        mesh = this.createBlockMesh(block.shape, block.colorIndex, block.bevel);
         this.blockMeshes.set(block.id, mesh);
         this.scene.add(mesh);
       }
@@ -89,6 +89,7 @@ export class GameScene {
     for (const [id, mesh] of this.blockMeshes) {
       if (!seen.has(id)) {
         this.scene.remove(mesh);
+        mesh.geometry.dispose();
         (mesh.material as THREE.Material).dispose();
         this.blockMeshes.delete(id);
       }
@@ -138,20 +139,13 @@ export class GameScene {
   geometryFor(shape: BlockShape) {
     const cached = this.geometries.get(shape);
     if (cached) return cached;
-    const { size, kind } = BLOCK_SHAPES[shape];
-    const vertices = kind === 'prism' ? prismVertices(size) : [];
-    const geometry =
-      kind === 'cylinder'
-        ? new THREE.CylinderGeometry(size.x / 2, size.x / 2, size.y, 24)
-        : kind === 'prism'
-          ? new ConvexGeometry(Array.from({ length: 6 }, (_, i) => new THREE.Vector3().fromArray(vertices, i * 3)))
-          : new THREE.BoxGeometry(size.x, size.y, size.z);
+    const geometry = geometryFromVertices(blockVertices(shape));
     this.geometries.set(shape, geometry);
     return geometry;
   }
 
-  private createBlockMesh(shape: BlockShape, colorIndex: number): THREE.Mesh {
-    const geometry = this.geometryFor(shape);
+  private createBlockMesh(shape: BlockShape, colorIndex: number, bevel: Bevel): THREE.Mesh {
+    const geometry = geometryFromVertices(blockVertices(shape, bevel));
     const color = PALETTE.blocks[colorIndex % PALETTE.blocks.length];
     const mesh = new THREE.Mesh(
       geometry,
@@ -168,6 +162,14 @@ export class GameScene {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
+}
+
+function geometryFromVertices(vertices: Float32Array): THREE.BufferGeometry {
+  const points: THREE.Vector3[] = [];
+  for (let i = 0; i < vertices.length; i += 3) {
+    points.push(new THREE.Vector3(vertices[i], vertices[i + 1], vertices[i + 2]));
+  }
+  return new ConvexGeometry(points);
 }
 
 function applyPose(object: THREE.Object3D, { position, rotation }: Pose) {

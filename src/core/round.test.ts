@@ -28,10 +28,12 @@ it('locks editing at 30 seconds and scores after six seconds plus two', async ()
 });
 
 it('shares the pre-quake tower and compares a challenge on the same difficulty', async () => {
-  const game = await createGameCore();
+  const game = await createGameCore(undefined, () => 0.75);
   game.startRound('weak');
   game.removeBlock(game.placeBlock('cube', { position }));
-  game.placeBlock('beam', { position: { ...position, y: 0.152 }, rotation: blockRotation(0, 1) });
+  const placed = game.placeBlock('beam', { position: { ...position, y: 0.152 }, rotation: blockRotation(0, 1) });
+  const expectedBevel = game.blocks().find((b) => b.id === placed)!.bevel;
+  expect(expectedBevel).toEqual([0.5, 0.5]);
   game.tick(1);
   game.shake();
   expect(game.roundRemaining()).toBe(8);
@@ -39,8 +41,9 @@ it('shares the pre-quake tower and compares a challenge on the same difficulty',
   const tower = decodeTower(encodeTower(game.tower()));
   expect(tower.score).toBe(30);
   expect(tower.blocks[0].position.y).toBeCloseTo(0.15);
+  expect(tower.blocks[0].bevel).toEqual(expectedBevel);
   game.loadTower(tower);
-  expect(game.blocks()[0]).toMatchObject({ shape: 'beam', colorIndex: 1 });
+  expect(game.blocks()[0]).toMatchObject({ shape: 'beam', colorIndex: 1, bevel: expectedBevel });
   expect(game.blocks()[0].rotation.z).toBeCloseTo(Math.SQRT1_2);
   game.shake();
   game.tick(6);
@@ -74,9 +77,23 @@ it('persists only improvements per difficulty', async () => {
 
 it('rejects broken, unsupported and malformed links', () => {
   expect(() => decodeTower('!')).toThrow(/Ссылка/);
-  const valid = encodeTower({ difficulty: 'weak', score: 10, blocks: [] });
-  expect(decodeTower(valid).score).toBe(10);
-  for (const data of ['[3,0,10,[]]', '[2,0,10,[[0,0,0,0,0,0,0,10000,-1]]]', '[1,0,10,[[0]]]', '[1,0,10,[[0,0,0,0,0,0,0,0]]]']) {
+  const valid = encodeTower({
+    difficulty: 'weak',
+    score: 10,
+    blocks: [{ shape: 'cube', colorIndex: 2, bevel: [0.25, -0.75], position, rotation: { x: 0, y: 0, z: 0, w: 1 } }],
+  });
+  const decoded = decodeTower(valid);
+  expect(decoded.score).toBe(10);
+  expect(decoded.blocks[0].bevel).toEqual([0.25, -0.75]);
+  for (const data of [
+    '[1,0,10,[[0,0,500,0,0,0,0,10000]]]',
+    '[2,0,10,[[0,0,500,0,0,0,0,10000,0]]]',
+    '[4,0,10,[]]',
+    '[3,0,10,[[0,0,0,0,0,0,0,10000,0,0]]]',
+    '[3,0,10,[[0,0,0,0,0,0,0,10000,-1,0,0]]]',
+    '[3,0,10,[[0,0,0,0,0,0,0,10000,0,1001,0]]]',
+    '[3,0,10,[[0,0,0,0,0,0,0,10000,0,0,-1001]]]',
+  ]) {
     expect(() => decodeTower(btoa(data).replace(/=+$/, ''))).toThrow(/Ссылка/);
   }
 });
@@ -97,21 +114,31 @@ it('reports stronger impacts from a greater height', async () => {
   game.dispose();
 });
 
-it('keeps the original block order as colors when replaying a v1 tower link', async () => {
-  const link = btoa('[1,0,20,[[0,0,500,0,0,0,0,10000],[0,0,1500,0,0,0,0,10000]]]').replace(/=+$/, '');
+it('preserves block colors and bevels across replays of a v3 tower link', async () => {
+  const link = encodeTower({
+    difficulty: 'weak',
+    score: 20,
+    blocks: [
+      { shape: 'cube', colorIndex: 3, bevel: [0.3, -0.6], position: { x: 0, y: 0.05, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+      { shape: 'cube', colorIndex: 7, bevel: [-0.8, 0.4], position: { x: 0, y: 0.15, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    ],
+  });
   const game = await createGameCore();
   const tower = decodeTower(link);
   for (let replay = 0; replay < 2; replay++) {
     game.loadTower(tower);
     game.shake();
-    expect(game.blocks().map((block) => block.colorIndex)).toEqual([0, 1]);
+    expect(game.blocks().map((block) => ({ colorIndex: block.colorIndex, bevel: block.bevel }))).toEqual([
+      { colorIndex: 3, bevel: [0.3, -0.6] },
+      { colorIndex: 7, bevel: [-0.8, 0.4] },
+    ]);
     game.tick(10);
   }
   game.dispose();
 });
 
 it('reports one wooden impact with the shape even for a gentle placement', async () => {
-  const game = await createGameCore();
+  const game = await createGameCore(undefined, () => 0.5);
   game.startSandbox();
   game.placeBlock('beam', { position });
   game.tick(1);
