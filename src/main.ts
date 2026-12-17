@@ -258,7 +258,7 @@ startLoop((dt) => {
     el('early').hidden = phase !== 'building';
     if (!el('round').hidden) {
       const label = phase === 'building' ? 'Стройка' : quaking ? 'Землетрясение' : 'Замер';
-      const time = `${label} · ${Math.ceil(core.phaseRemaining())} с　До конца раунда · ${Math.ceil(core.roundRemaining())} с`;
+      const time = `${label} · ${Math.ceil(core.phaseRemaining())} с`;
       if (el('time').textContent !== time) el('time').textContent = time;
     }
   }

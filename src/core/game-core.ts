@@ -83,7 +83,6 @@ export interface GameCore {
   result(): number;
   difficulty(): Difficulty;
   phaseRemaining(): number;
-  roundRemaining(): number;
   backgroundRemaining(): number;
   editable(): boolean;
   /** Current height in world units. */
@@ -515,11 +514,6 @@ export async function createGameCore(
     record,
     phaseRemaining: remaining,
     backgroundRemaining,
-    roundRemaining: () => {
-      if (mode !== 'round') return 0;
-      if (phase === 'building') return remaining() + durations.earthquake + durations.measuring;
-      return backgroundRemaining();
-    },
     difficulty: () => level,
     opponent: () => opponent,
     result: () => score,

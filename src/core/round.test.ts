@@ -7,7 +7,7 @@ const position = { x: 0, y: 0.052, z: 0 };
 it('locks editing at 30 seconds and scores after six seconds plus two', async () => {
   const game = await createGameCore();
   game.startRound('weak');
-  expect(game.roundRemaining()).toBe(38);
+  expect(game.phaseRemaining()).toBe(30);
   game.placeBlock('cube', { position });
   game.undoLastBlock();
   game.removeBlock(game.placeBlock('cube', { position }));
@@ -36,7 +36,7 @@ it('shares the pre-quake tower and compares a challenge on the same difficulty',
   expect(expectedBevel).toEqual([0.5, 0.5]);
   game.tick(1);
   game.shake();
-  expect(game.roundRemaining()).toBe(8);
+  expect(game.phase()).toBe('earthquake');
   game.tick(8);
   const tower = decodeTower(encodeTower(game.tower()));
   expect(tower.score).toBe(30);
