@@ -137,8 +137,9 @@ const WOOD_DENSITY = 600; // kg/m³
 const WOOD_FRICTION = 0.6;
 const MIN_UP_NORMAL_Y = 0.3; // Includes prism slopes.
 const SUPPORT_TOLERANCE = 0.01;
-// Cover a cube up to its diagonal at 45° yaw, including contact tolerance.
-const MAX_DOCK_DEPTH = BLOCK_SHAPES.cube.size.x * Math.SQRT1_2 + PLACEMENT_GAP;
+// Cover a cube up to its diagonal at 45° yaw, including contact and slight-tilt tolerance.
+const MAX_DOCK_DEPTH = BLOCK_SHAPES.cube.size.x * Math.SQRT1_2 + 2 * PLACEMENT_GAP;
+const DOCK_PASSES = 4;
 const STILL = { x: 0, y: 0, z: 0 };
 const DOWN = { x: 0, y: -1, z: 0 };
 export const CENTIMETRES_PER_METRE = 100;
@@ -351,22 +352,42 @@ export async function createGameCore(
     return { hit, target };
   }
 
+  /** Highest upward-facing surface (Platform or Block) directly below `(x, y, z)`, ignoring side-face grazes. */
+  function supportBelow(x: number, y: number, z: number) {
+    const down = new RAPIER.Ray({ x, y, z }, DOWN);
+    let target = platformCollider;
+    let hit = platformCollider.castRayAndGetNormal(down, Infinity, true);
+    if (hit && hit.normal.y <= MIN_UP_NORMAL_Y) hit = null;
+    for (const { collider } of blocks.values()) {
+      const nearer = collider.castRayAndGetNormal(down, hit?.timeOfImpact ?? Infinity, true);
+      if (nearer && nearer.normal.y > MIN_UP_NORMAL_Y) {
+        target = collider;
+        hit = nearer;
+      }
+    }
+    return { hit, target, down };
+  }
+
   const placement: GameCore['placement'] = (shape, yaw, turns, { origin, direction }) => {
     turns = ((turns % 4) + 4) % 4;
     const ray = new RAPIER.Ray(origin, direction);
     let { hit, target } = firstHit(ray);
+    const maxT = hit?.timeOfImpact ?? Infinity;
     const candidate = nominalShapeOf(shape);
     const rotation = blockRotation(yaw, turns);
     const half = blockHalfHeight(shape, turns);
     let surface = hit && hit.normal.y > MIN_UP_NORMAL_Y ? ray.pointAt(hit.timeOfImpact) : null;
 
     // Project the cursor onto the tops of opposing supports, even when the ray goes through the gap.
+    // Only consider planes reached before the ray hits a solid surface, and only if the bridge pose is unobstructed.
     const supports: { dx: number; dz: number; top: number; bottom: number }[] = [];
     let supportHeight = surface?.y ?? 0;
     for (const { collider, body, shape: supportShape } of blocks.values()) {
       const top = blockTop(body, supportShape);
       if (direction.y >= 0 || top >= origin.y || top <= supportHeight + PLACEMENT_GAP) continue;
-      const point = ray.pointAt((top - origin.y) / direction.y);
+      const t = (top - origin.y) / direction.y;
+      if (t > maxT) continue;
+      const point = ray.pointAt(t);
       // An inverted prism can descend between the ridges all the way to their base.
       const trough = shape === 'prism' && turns === 2 && supportShape === 'prism';
       const depth = SUPPORT_TOLERANCE + (trough ? 2 * half : 0);
@@ -380,8 +401,12 @@ export async function createGameCore(
       const dz = nearest.point.z - point.z;
       const opposite = supports.find((s) => Math.abs(top - s.top) < SUPPORT_TOLERANCE && dx * s.dx + dz * s.dz < 0);
       if (opposite) {
-        supportHeight = top;
-        surface = { ...point, y: Math.max(0, bottom, opposite.bottom) };
+        const bridgeY = Math.max(0, bottom, opposite.bottom);
+        const bridgePos = { x: point.x, y: bridgeY + half + PLACEMENT_GAP, z: point.z };
+        if (canPlaceBlock(shape, { position: bridgePos, rotation })) {
+          supportHeight = top;
+          surface = { ...point, y: bridgeY };
+        }
       }
       supports.push({ dx, dz, top, bottom });
     }
@@ -389,49 +414,107 @@ export async function createGameCore(
     if (!surface && hit && target !== platformCollider && Math.abs(hit.normal.y) <= MIN_UP_NORMAL_Y) {
       const face = target;
       const { normal } = hit;
+      const horiz = Math.hypot(normal.x, normal.z);
+      const outX = normal.x / horiz;
+      const outZ = normal.z / horiz;
       const edge = ray.pointAt(hit.timeOfImpact);
-      edge.x += hit.normal.x * PLACEMENT_GAP;
-      edge.z += hit.normal.z * PLACEMENT_GAP;
-      const down = new RAPIER.Ray(edge, DOWN);
-      ({ hit, target } = firstHit(down));
+      edge.x += outX * PLACEMENT_GAP;
+      edge.z += outZ * PLACEMENT_GAP;
+      const below = supportBelow(edge.x, edge.y, edge.z);
+      hit = below.hit;
+      target = below.target;
+      const { down } = below;
       if (hit && hit.normal.y > MIN_UP_NORMAL_Y) {
         surface = down.pointAt(hit.timeOfImpact);
         surface.y = Math.max(surface.y, edge.y - half - PLACEMENT_GAP);
         // Approach from outside so the block below cannot push the ghost up at a seam.
         const { x, y, z } = BLOCK_SHAPES[shape].size;
         const reach = Math.hypot(x, y, z);
-        const inward = { x: -normal.x, y: 0, z: -normal.z };
-        const start = { x: edge.x + normal.x * reach, y: surface.y + half + PLACEMENT_GAP, z: edge.z + normal.z * reach };
-        const cast = face.castShape(STILL, candidate, start, rotation, inward, PLACEMENT_GAP, reach, true);
-        if (cast) {
-          surface.x = start.x + inward.x * cast.time_of_impact;
-          surface.z = start.z + inward.z * cast.time_of_impact;
+        const inward = { x: -outX, y: 0, z: -outZ };
+        const approachAt = (centerY: number) => {
+          const start = { x: edge.x + outX * reach, y: centerY, z: edge.z + outZ * reach };
+          const cast = face.castShape(STILL, candidate, start, rotation, inward, PLACEMENT_GAP, reach, true);
+          if (!cast) return false;
+          surface!.x = start.x + inward.x * cast.time_of_impact;
+          surface!.z = start.z + inward.z * cast.time_of_impact;
+          return true;
+        };
+        if (!approachAt(surface.y + half + PLACEMENT_GAP)) approachAt(edge.y);
+
+        // Check for higher supports under the candidate's full footprint so narrow cracks between columns do not drop it.
+        const floorStartY = edge.y + SUPPORT_TOLERANCE + half + PLACEMENT_GAP;
+        const floorTravel = Math.max(0, floorStartY - (surface.y + half));
+        let raised = false;
+        for (const { collider, body, shape: other } of blocks.values()) {
+          if (collider === face) continue;
+          const top = blockTop(body, other);
+          if (top <= surface.y + CONTACT_EPSILON || top > edge.y + SUPPORT_TOLERANCE) continue;
+          const cast = collider.castShape(
+            STILL,
+            candidate,
+            { x: surface.x, y: floorStartY, z: surface.z },
+            rotation,
+            DOWN,
+            0,
+            floorTravel,
+            true,
+          );
+          if (cast && cast.normal1.y > MIN_UP_NORMAL_Y) {
+            const supportTop = floorStartY - half - cast.time_of_impact;
+            if (supportTop > surface.y) {
+              surface.y = supportTop;
+              target = collider;
+              raised = true;
+            }
+          }
         }
+        if (raised && !approachAt(surface.y + half + PLACEMENT_GAP)) approachAt(edge.y);
       }
     }
     if (!surface) return null;
     const position = { ...surface, y: surface.y + half + PLACEMENT_GAP };
-    for (const { collider, body, shape: other } of blocks.values()) {
-      let contact = collider.contactShape(candidate, position, rotation, PLACEMENT_GAP);
-      if (!contact) continue;
-      if (contact.normal1.y > MIN_UP_NORMAL_Y) {
-        if (collider === target || blockTop(body, other) <= surface.y + SUPPORT_TOLERANCE) {
-          position.y += (PLACEMENT_GAP - contact.distance) / contact.normal1.y;
-          continue;
-        }
-        // A taller neighbour may be easier to clear vertically. Measure its side at mid-height instead.
-        if (contact.distance > CONTACT_EPSILON) continue;
-        contact = collider.contactShape(candidate, { ...position, y: body.translation().y }, rotation, 0);
+    const initialX = position.x;
+    const initialZ = position.z;
+    const maxTotalShift = MAX_DOCK_DEPTH * Math.SQRT2 + PLACEMENT_GAP;
+    for (let pass = 0; pass < DOCK_PASSES; pass++) {
+      let moved = false;
+      for (const { collider, body, shape: other } of blocks.values()) {
+        let contact = collider.contactShape(candidate, position, rotation, PLACEMENT_GAP);
         if (!contact) continue;
+        if (contact.normal1.y > MIN_UP_NORMAL_Y) {
+          if (collider === target || blockTop(body, other) <= surface.y + SUPPORT_TOLERANCE) {
+            const lift = (PLACEMENT_GAP - contact.distance) / contact.normal1.y;
+            if (lift > CONTACT_EPSILON) {
+              position.y += lift;
+              moved = true;
+            }
+            continue;
+          }
+          // A taller neighbour may be easier to clear vertically. Measure its side at mid-height instead.
+          if (contact.distance > CONTACT_EPSILON) continue;
+          contact = collider.contactShape(candidate, { ...position, y: body.translation().y }, rotation, 0);
+          if (!contact) continue;
+        } else if (contact.normal1.y < -MIN_UP_NORMAL_Y) {
+          // Beneath a slight overhang or next to a taller wall, measure the neighbour's side at its mid-height instead.
+          if (contact.distance > CONTACT_EPSILON) continue;
+          contact = collider.contactShape(candidate, { ...position, y: body.translation().y }, rotation, 0);
+          if (!contact) continue;
+        }
+        const { normal1: n, distance } = contact;
+        // Project sloping contacts onto the horizontal plane so adjacent prisms stay on the same level.
+        const horizontal = Math.hypot(n.x, n.z);
+        if (horizontal > 0.8 && distance <= CONTACT_EPSILON && -distance <= MAX_DOCK_DEPTH * horizontal) {
+          const shift = (PLACEMENT_GAP - distance) / (horizontal * horizontal);
+          const nextX = position.x + n.x * shift;
+          const nextZ = position.z + n.z * shift;
+          if (Math.hypot(nextX - initialX, nextZ - initialZ) <= maxTotalShift) {
+            position.x = nextX;
+            position.z = nextZ;
+            moved = true;
+          }
+        }
       }
-      const { normal1: n, distance } = contact;
-      // Project sloping contacts onto the horizontal plane so adjacent prisms stay on the same level.
-      const horizontal = Math.hypot(n.x, n.z);
-      if (horizontal > 0.8 && distance <= CONTACT_EPSILON && -distance <= MAX_DOCK_DEPTH * horizontal) {
-        const shift = (PLACEMENT_GAP - distance) / (horizontal * horizontal);
-        position.x += n.x * shift;
-        position.z += n.z * shift;
-      }
+      if (!moved) break;
     }
     // A steep or bevelled rim can leave the pose inside the Block below. Rest it on that Block with the smallest lift that clears it.
     if (!canPlaceBlock(shape, { position, rotation })) {

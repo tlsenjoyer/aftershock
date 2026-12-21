@@ -8,6 +8,7 @@ import {
   type Difficulty,
   type GameCore,
 } from './game-core';
+import { decodeTower } from './tower';
 
 const STEP = 1 / 60;
 const NO_BEVEL_RANDOM = () => 0.5;
@@ -598,6 +599,207 @@ it('на боковой грани верхнего куба центр Приз
     expect(core.canPlaceBlock('cube', pose)).toBe(true);
   }
   core.dispose();
+});
+
+it('на боковой грани слегка наклонённого куба Призрак не пропадает', async () => {
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
+  core.startSandbox();
+  const angle = (3 * Math.PI) / 180;
+  // Leaning back around X so the +z face tilts slightly upward (normal.y > 0).
+  const rotation = { x: -Math.sin(angle / 2), y: 0, z: 0, w: Math.cos(angle / 2) };
+  core.placeBlock('cube', { position: { x: 0, y: 0.06, z: 0 }, rotation });
+  const pose = core.placement('cube', 0, 0, {
+    origin: { x: 0, y: 0.08, z: 0.5 },
+    direction: { x: 0, y: 0, z: -1 },
+  });
+  expect(pose).not.toBeNull();
+  expect(core.canPlaceBlock('cube', pose!)).toBe(true);
+  core.placeBlock('cube', pose!);
+  expect(core.blocks()).toHaveLength(2);
+  core.dispose();
+});
+
+it('в стопке из 8 кубов с микроскосом все боковые грани 3-го куба дают место под Призрак', async () => {
+  const core = await createGameCore(undefined, makeRandom(3));
+  core.startSandbox();
+  const ids: number[] = [];
+  for (let i = 0; i < 8; i++) {
+    ids.push(
+      core.placeBlock('cube', {
+        position: { x: 0, y: 0.05 + PLACEMENT_GAP + i * (0.1 + PLACEMENT_GAP), z: 0 },
+      }),
+    );
+    for (let frame = 0; frame < 6; frame++) core.tick(STEP);
+  }
+  core.placeBlock('cube', { position: { x: 0, y: 0.05 + PLACEMENT_GAP, z: 0.25 } });
+  tickSeconds(core, 2);
+
+  const block3 = core.blocks().find((b) => b.id === ids[2])!;
+  const faces = [
+    { name: '+z', offset: { x: 0, y: 0, z: 0.05 }, yaw: 0 },
+    { name: '-z', offset: { x: 0, y: 0, z: -0.05 }, yaw: Math.PI },
+    { name: '+x', offset: { x: 0.05, y: 0, z: 0 }, yaw: Math.PI / 2 },
+    { name: '-x', offset: { x: -0.05, y: 0, z: 0 }, yaw: -Math.PI / 2 },
+  ] as const;
+  for (const face of faces) {
+    const aim = {
+      x: block3.position.x + face.offset.x,
+      y: block3.position.y + face.offset.y,
+      z: block3.position.z + face.offset.z,
+    };
+    const pitch = 0.6;
+    const distance = 2.0;
+    const horizontal = distance * Math.cos(pitch);
+    const origin = {
+      x: horizontal * Math.sin(face.yaw),
+      y: 0.7 + distance * Math.sin(pitch),
+      z: horizontal * Math.cos(face.yaw),
+    };
+    const dx = aim.x - origin.x;
+    const dy = aim.y - origin.y;
+    const dz = aim.z - origin.z;
+    const len = Math.hypot(dx, dy, dz);
+    const pose = core.placement('cube', 0, 0, {
+      origin,
+      direction: { x: dx / len, y: dy / len, z: dz / len },
+    });
+    expect(pose, `face ${face.name}`).not.toBeNull();
+    expect(core.canPlaceBlock('cube', pose!), `face ${face.name}`).toBe(true);
+  }
+  core.dispose();
+});
+
+it('на внешней боковой грани куба, свисающего за край Платформы, Призрака нет', async () => {
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
+  core.startSandbox();
+  core.placeBlock('cube', { position: { x: PLATFORM_SIZE.x / 2, y: 0.052, z: 0 } });
+  const pose = core.placement('cube', 0, 0, {
+    origin: { x: PLATFORM_SIZE.x / 2 + 0.5, y: 0.06, z: 0 },
+    direction: { x: -1, y: 0, z: 0 },
+  });
+  expect(pose).toBeNull();
+  core.dispose();
+});
+
+const USER_THREE_COLUMN_TOWER_HASH =
+  'WzMsMSwxMCxbWzAsMjI5LDQ4NCw3OTcsLTc4LDAsLTc4LDk5OTksMCw5ODksLTk1OV0sWzAsMjI0LDE0NTksODQ1LC04NCwtMSwtMTE1LDk5OTksMSwtNTA1LDkyNV0sWzAsMjA2LDI0NDIsOTAyLDUsMCwtNDAsMTAwMDAsMiwtNDIwLDIyMF0sWzAsMTkxLDM0MjgsOTQ0LC0yNSwwLDIyLDEwMDAwLDMsLTM1MSwtNTYzXSxbMCwxODQsNDQxNyw5NjksLTcxLDAsMTAsMTAwMDAsNCw1MTEsMjhdLFswLDE4OCw1NDAwLDk4OCwtMTksLTEsLTEwMiw5OTk5LDUsODk0LDY2MF0sWzAsMTg5LDYzODYsMTAwNCwyMSwxLC0xNzEsOTk5OSw2LC0yMCwtMTE5XSxbMCwxODIsNzM3NywxMDEwLC01NSwyLC0xNTEsOTk5OSw3LC0yMjYsLTgxMl0sWzAsMTcwLDgzNjEsMTAxMiwtMTYzLDIsLTg4LDk5OTgsOCwtNTUwLC00OTddLFswLDE2Nyw5MzQ1LDEwMTIsLTEzOSwxLC0zMCw5OTk5LDksLTE3OSw4MjJdLFswLDE2NiwxMDMyNiwxMDE0LDEsMCwtNDEsMTAwMDAsMTAsMzI0LDk1MV0sWzAsMTY1LDExMzA5LDEwMTIsMTksMCwtNTAsMTAwMDAsMTEsLTIxMSwtNzEyXSxbMCwxNjIsMTIyOTgsMTAwMywtMjksMSwtMTEsMTAwMDAsMTIsLTI3NSwxMjhdLFswLDE2MywxMzI4OCw5ODcsLTQ2LC0xLC0zMCwxMDAwMCwxMyw1MTgsLTM0MV0sWzAsMTcwLDE0MjY4LDk4MywtMSwtMiwtMTIzLDk5OTksMTQsNjM3LDkwNl0sWzAsMjQyLDQ5MCwxOTA1LC0zMSwyLC02MiwxMDAwMCwxNSw3NzksLTQzNF0sWzAsMjA5LDE0NzgsMTkxMSwtNzEsMSwtMTM3LDk5OTksMTYsMTUyLC0xNjBdLFswLDI0MiwyNDY4LDE5NTIsLTUzLC0xLC05OCw5OTk5LDE3LC02MzksMzExXSxbMCwxODcsMzQ0NiwyMDIyLDUyLC00LDIwLDEwMDAwLDE4LC04NDUsOTI3XSxbMCwxOTQsNDQyNCwxOTk5LDEwNCwwLDM1LDk5OTksMTksNjQ4LC0zMzJdLFswLDIxMSw1NDA1LDIwNTUsMTI1LDEsLTc4LDk5OTksMjAsNzU2LDU1NF0sWzAsMjMxLDYzODIsMjA2MiwxMjQsLTQsLTcxLDk5OTksMjEsLTg1MCwtNjE2XSxbMCwyMjMsNzM2MCwyMDc3LDIsLTEsMTksMTAwMDAsMjIsLTI2OSwtOTQyXSxbMCwxOTgsODM0NCwyMDczLC05NywtMSw3MCw5OTk5LDIzLC0zNzcsLTMyM10sWzAsMTk1LDkzMjcsMjA3MSwtMTk5LC0xLDEzNSw5OTk3LDI0LC00NDEsLTk4MV0sWzAsMTg2LDEwMzA4LDIwNzEsLTI0OCwzLDIzMyw5OTk0LDI1LC03OTMsMzQ4XSxbMCwyMDYsMTEyOTIsMjA0OSwtMjQ1LC00LDIzNSw5OTk0LDI2LDc3NiwtMzM4XSxbMCwyMTksMTIyODIsMjAyOCwtMjQwLC0xLDE3Miw5OTk2LDI3LDIsMzg5XSxbMCwxOTksMTMyNzMsMjAxMywtMTc0LDAsMTQ4LDk5OTcsMjgsMjkxLDQzNV0sWzAsMjI4LDE0MjU4LDIwMDEsLTE4MywxLDE3OSw5OTk3LDI5LC02NzksLTU1Ml0sWzAsMjU4LDQ4NiwyOTI0LC03NSwwLDYzLDEwMDAwLDMwLC03ODYsLTkzM10sWzAsMjM5LDE0NzAsMjk2NCwtMTMyLC0xLDEwMiw5OTk5LDMxLDMwMSwyMTFdLFswLDE5NiwyNDU4LDMwMzUsLTQ0LDAsODksMTAwMDAsMzIsLTE0Miw4OTZdXV0';
+
+function rayFrom(origin: { x: number; y: number; z: number }, aim: { x: number; y: number; z: number }) {
+  const dx = aim.x - origin.x;
+  const dy = aim.y - origin.y;
+  const dz = aim.z - origin.z;
+  const len = Math.hypot(dx, dy, dz);
+  return { origin, direction: { x: dx / len, y: dy / len, z: dz / len } };
+}
+
+it('крутой луч на боковую грань фиолетового куба в Башне из трёх столбов не проваливает Призрак внутрь', async () => {
+  const core = await createGameCore();
+  core.loadTower(decodeTower(USER_THREE_COLUMN_TOWER_HASH));
+  const purple = core.blocks()[19];
+  const aim = { x: purple.position.x, y: purple.position.y, z: purple.position.z + 0.05 };
+  for (const origin of [
+    { x: 0.02, y: 1.8, z: 1.5 },
+    { x: 0.2, y: 2.0, z: 1.2 },
+    { x: -0.2, y: 2.0, z: 1.2 },
+  ]) {
+    const pose = core.placement('cube', 0, 0, rayFrom(origin, aim));
+    expect(pose, `origin ${JSON.stringify(origin)}`).not.toBeNull();
+    expect(core.canPlaceBlock('cube', pose!), `origin ${JSON.stringify(origin)}`).toBe(true);
+    expect(pose!.position.z, `origin ${JSON.stringify(origin)}`).toBeGreaterThan(0.29);
+  }
+
+  // Также куб под слегка нависающим #32 на передней грани #31.
+  const b31 = core.blocks()[31];
+  const underOverhang = core.placement(
+    'cube',
+    0,
+    0,
+    rayFrom(
+      { x: b31.position.x, y: b31.position.y + 0.3, z: b31.position.z + 1.5 },
+      { x: b31.position.x, y: b31.position.y, z: b31.position.z + 0.05 },
+    ),
+  );
+  expect(underOverhang).not.toBeNull();
+  expect(core.canPlaceBlock('cube', underOverhang!)).toBe(true);
+  core.dispose();
+});
+
+it('крутой луч на нижнюю боковую грань двух соседних столбов не перехватывает занятую опору', async () => {
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
+  core.startSandbox();
+  for (const z of [0, 0.102]) {
+    for (let i = 0; i < 3; i++) {
+      core.placeBlock('cube', { position: { x: 0, y: 0.052 + i * 0.102, z } });
+    }
+  }
+  const pitch = 1.2;
+  const dist = 1.8;
+  const origin = { x: dist * Math.cos(pitch), y: 0.052 + dist * Math.sin(pitch), z: 0 };
+  const aim = { x: 0.05, y: 0.052, z: 0 };
+  for (const shape of ['slab', 'beam'] as const) {
+    const pose = core.placement(shape, Math.PI / 4, 0, rayFrom(origin, aim));
+    expect(pose, shape).not.toBeNull();
+    expect(core.canPlaceBlock(shape, pose!), shape).toBe(true);
+    expect(pose!.position.x, shape).toBeGreaterThan(0.1);
+  }
+  core.dispose();
+});
+
+it('на боковой грани над нижним столбом с зазором 4 мм Призрак встаёт на нижний столб', async () => {
+  const core = await createGameCore(undefined, NO_BEVEL_RANDOM);
+  core.startSandbox();
+  for (let i = 0; i < 5; i++) {
+    core.placeBlock('cube', { position: { x: 0, y: 0.05 + i * 0.1 + (i + 1) * 0.001, z: 0 } });
+  }
+  for (let i = 0; i < 2; i++) {
+    core.placeBlock('cube', { position: { x: 0, y: 0.05 + i * 0.1 + (i + 1) * 0.001, z: 0.104 } });
+  }
+  for (const aimY of [0.21, 0.22, 0.23]) {
+    const pose = core.placement(
+      'cube',
+      0,
+      0,
+      rayFrom({ x: 0, y: aimY + 0.05, z: 1.0 }, { x: 0, y: aimY, z: 0.05 }),
+    );
+    expect(pose, `aimY=${aimY}`).not.toBeNull();
+    expect(core.canPlaceBlock('cube', pose!), `aimY=${aimY}`).toBe(true);
+    expect(pose!.position.y, `aimY=${aimY}`).toBeGreaterThan(0.25);
+  }
+  core.dispose();
+});
+
+it('Стыковка корректно отталкивает Блок при контакте снизу с нависающим краем и стеной', async () => {
+  // Нависающий верхний куб (+1,5 см по Z) и длинный брус, направленный вдоль Z.
+  const overhangCore = await createGameCore(undefined, NO_BEVEL_RANDOM);
+  overhangCore.startSandbox();
+  overhangCore.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0 } });
+  overhangCore.placeBlock('cube', { position: { x: 0, y: 0.154, z: 0.015 } });
+  const beamPose = overhangCore.placement(
+    'beam',
+    Math.PI / 2,
+    0,
+    rayFrom({ x: 0, y: 0.1, z: 0.8 }, { x: 0, y: 0.06, z: 0.05 }),
+  );
+  expect(beamPose).not.toBeNull();
+  expect(overhangCore.canPlaceBlock('beam', beamPose!)).toBe(true);
+  overhangCore.dispose();
+
+  // Тонкая плита на нижнем кубе вплотную к более высокой стене.
+  const wallCore = await createGameCore(undefined, NO_BEVEL_RANDOM);
+  wallCore.startSandbox();
+  for (const y of [0.052, 0.154, 0.256]) wallCore.placeBlock('cube', { position: { x: 0, y, z: 0 } });
+  wallCore.placeBlock('cube', { position: { x: 0, y: 0.052, z: 0.102 } });
+  for (const z of [0.08, 0.102]) {
+    const slabPose = wallCore.placement(
+      'slab',
+      0,
+      0,
+      rayFrom({ x: 0, y: 0.9, z: 0.7 }, { x: 0, y: 0.102, z }),
+    );
+    expect(slabPose, `z=${z}`).not.toBeNull();
+    expect(wallCore.canPlaceBlock('slab', slabPose!), `z=${z}`).toBe(true);
+  }
+  wallCore.dispose();
 });
 
 it('куб падает на длину ребра (10 см) примерно за 0,14 с', async () => {
